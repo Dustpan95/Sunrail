@@ -52,7 +52,7 @@ Use a trusted, isolated LAN. The web interface uses HTTP Basic authentication an
 
 ### Testing and contributing
 
-After `pio run`, execute `sh tools/test.sh` on a machine with a C++14 compiler and OpenSSL development headers. It packages the build, simulates 24 hours of UART traffic with outages and clock rollover, tests configuration persistence and exercises the OTA code with mock flash. Optional browser smoke tests use `pip install playwright`, `playwright install chromium` then `python tools/demo.py` and `python tests/dashboard.py`. Set CHROME_PATH for an existing Chromium binary.
+After `pio run`, execute `sh tools/test.sh` on a machine with a C++14 compiler and OpenSSL development headers. It packages the build, simulates 24 hours of UART traffic with outages and clock rollover, simulates broker outages and queue pressure with the production MQTT scheduler and serializer, tests configuration persistence and exercises the OTA code with mock flash. Optional browser smoke tests use `pip install playwright`, `playwright install chromium` then `python tools/demo.py` and `python tests/dashboard.py`. Set CHROME_PATH for an existing Chromium binary.
 
 Before submitting a hardware report, include the board revision, product ID, firmware version and relevant register flags. Redact all identifiers and credentials. Start with an isolated bench supply and a backup. This independent project is not affiliated with Victron Energy, JBD or Overkill Solar.
 

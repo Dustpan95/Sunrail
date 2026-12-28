@@ -1,6 +1,7 @@
 #include "Acquisition.h"
 #include <cassert>
 #include <iostream>
+#include <map>
 #include <vector>
 using std::string;
 string response(uint16_t id, std::vector<uint8_t> payload, uint8_t flag = 0) {
@@ -32,7 +33,6 @@ string battery(uint8_t cmd, std::vector<uint8_t> p) {
   s += char(0x77);
   return s;
 }
-#include <map>
 void soak(const string &basic) {
   Serial1 = Serial2 = FakePort{};
   clockMs = UINT32_MAX - 3600000u;
@@ -64,6 +64,51 @@ void soak(const string &basic) {
   assert(a.days[30].valid && a.bmsOK() && a.veOK());
   std::cout << "24 simulated hours, 24 outages and millis rollover: "
             << a.ve.frames << " VE.Direct and " << a.jbd.frames << " JBD frames.\n";
+}
+void independentLoss(const string &basic) {
+  Serial1 = Serial2 = FakePort{};
+  Acquisition a;
+  clockMs = (1ULL << 32) - 70;
+  a.tick(true);
+  assert(a.bCmd == 3 && a.waiting == regs[0].id);
+  Serial1.input(basic);
+  Serial2.input(response(regs[0].id, {1, 1}));
+  clockMs += 70;
+  a.tick(true);
+  assert(millis() == 0 && a.fresh(0) && a.bmsOK());
+  DynamicJsonDocument d(6000);
+  for (int i = 0; i < 36000; ++i) {
+    // Two separate 21-minute outages. The other link must keep working.
+    bool bmsDown = i < 18000;
+    if (!bmsDown && a.bCmd)
+      Serial1.input(a.bCmd == 3 ? basic : battery(4, {13, 1, 13, 2, 13, 3, 13, 4}));
+    if (bmsDown && a.waiting)
+      for (auto r : regs)
+        if (r.id == a.waiting)
+          Serial2.input(response(r.id, std::vector<uint8_t>(r.width, 1)));
+    clockMs += 70;
+    a.tick(true);
+    if (i % 18000 > 300) {
+      assert(a.bmsOK() != bmsDown && a.veOK() == bmsDown);
+      if (i % 100 == 0) {
+        a.live(d.to<JsonObject>());
+        assert(!d.containsKey("load_w"));
+      }
+    }
+  }
+  assert(a.jbd.timeouts && a.ve.timeouts);
+  // Losing today's anchor, then recovering with the same sequence, must
+  // invalidate older offsets and cause a new MQTT history pass.
+  std::vector<uint8_t> day(34);
+  day[32] = 7;
+  a.days[0].valid = a.days[1].valid = true;
+  a.days[0].seq = 7;
+  a.historyAt = clockMs - 130000;
+  a.waiting = 0x1050;
+  Serial2.input(response(0x1050, day));
+  a.tick(true);
+  assert(a.currentHistory() && !a.days[1].valid && a.historyEpoch == 1);
+  std::cout << "Independent 21-minute serial outages and history recovery passed.\n";
 }
 int main() {
   char request[12];
@@ -158,14 +203,19 @@ int main() {
   a.live(doc.to<JsonObject>());
   assert(!doc.overflowed() && measureJson(doc) < 2560);
   DynamicJsonDocument history(24000);
+  a.totalLen = 34;
+  a.summary(history.createNestedObject("total"));
   auto arr = history.createNestedArray("days");
-  for (int i = 0; i < 31; i++)
+  for (int i = 0; i < 31; i++) {
+    a.days[i].valid = true;
     a.day(arr.createNestedObject(), i);
+  }
   assert(!history.overflowed());
   for (int i = 0; i < 5000; i++) {
     uint16_t q = a.nextId();
     assert(q != 0x1030);
   }
+  independentLoss(valid);
   soak(valid);
   std::cout << "VE.Direct and JBD tests passed. " << NR
             << " scalar register definitions.\n";

@@ -5,7 +5,8 @@
 #include <string>
 using std::abs;
 using std::round;
-static uint32_t clockMs = 100;
+static uint64_t clockMs = 100;
+inline int64_t esp_timer_get_time() { return clockMs * 1000; }
 inline uint32_t millis() { return clockMs; }
 struct FakePort {
   std::deque<uint8_t> rx;

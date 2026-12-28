@@ -3,15 +3,19 @@
 #include <ArduinoJson.h>
 #include "Registers.h"
 using namespace wire;
+// A disconnected sensor may stay offline for more than one millis() cycle.
+// Use monotonic 64-bit time for sample age, keeping short poll timers 32-bit.
+inline uint64_t uptimeMs() { return esp_timer_get_time() / 1000ULL; }
 struct Sample {
   double value = 0;
-  uint32_t at = 0;
+  uint64_t at = 0;
   int flag = -1; // -1 waiting, -2 no value, -3 timeout, positive = VE flags
 };
 struct Link {
-  uint32_t frames = 0, bad = 0, timeouts = 0, last = 0;
+  uint32_t frames = 0, bad = 0, timeouts = 0;
+  uint64_t last = 0;
   void good() {
-    last = millis();
+    last = uptimeMs();
     frames++;
   }
   void report(JsonObject o) {
@@ -19,7 +23,7 @@ struct Link {
     o["bad"] = bad;
     o["timeouts"] = timeouts;
     if (last)
-      o["age_ms"] = millis() - last;
+      o["age_ms"] = uptimeMs() - last;
   }
 };
 struct Acquisition {
@@ -29,8 +33,9 @@ struct Acquisition {
   Pack pack;
   Day days[31];
   Sample samples[NR];
-  uint32_t cellsAt = 0, bmsSent = 0, sent = 0, blocked = 0, historyAt = 0,
-           lastRefresh = 0, lastBasic = 0;
+  uint32_t bmsSent = 0, sent = 0, blocked = 0, lastRefresh = 0;
+  uint64_t cellsAt = 0, historyAt = 0, lastBasic = 0;
+  uint32_t historyEpoch = 0;
   uint8_t bCmd = 0;
   uint16_t waiting = 0, product = 0, firmware = 0;
   int slot = 0, slow = FAST, historyIndex = 0, info = 0;
@@ -41,10 +46,13 @@ struct Acquisition {
 
   bool fresh(int j) const {
     const auto &s = samples[j];
-    return !s.flag && s.at && millis() - s.at < (j < FAST ? 8000u : 150000u);
+    return !s.flag && uptimeMs() - s.at < (j < FAST ? 8000u : 150000u);
   }
-  bool bmsOK() const { return lastBasic && millis() - lastBasic < 6000; }
+  bool bmsOK() const { return lastBasic && uptimeMs() - lastBasic < 6000; }
   bool veOK() const { return fresh(0) && fresh(1) && fresh(3) && fresh(4); }
+  bool currentHistory() const {
+    return days[0].valid && uptimeMs() - historyAt < 120000;
+  }
   void refresh() {
     historyIndex = 0;
     info = 0;
@@ -89,12 +97,14 @@ struct Acquisition {
       }
       // Never label yesterday's cached record as today after a rollover.
       if (id == 0x1050) {
-        if (days[0].valid && days[0].seq != tmp.seq) {
+        if (!days[0].valid || days[0].seq != tmp.seq ||
+            uptimeMs() - historyAt >= 120000) {
+          ++historyEpoch;
           for (auto &rec : days)
             rec.valid = false;
           historyIndex = 1;
         }
-        historyAt = millis();
+        historyAt = uptimeMs();
       }
       d = tmp;
       return;
@@ -110,7 +120,7 @@ struct Acquisition {
     for (int j = 0; j < NR; j++)
       if (regs[j].id == id) {
         auto &s = samples[j];
-        s.at = millis();
+        s.at = uptimeMs();
         s.flag = flag;
         if (!flag && !decodeReg(regs[j], p, len, s.value))
           s.flag = -2;
@@ -130,7 +140,7 @@ struct Acquisition {
     }
     if (k == 11 && historyIndex < 31)
       return 0x1050 + historyIndex++;
-    if (k == 12 && millis() - historyAt > 30000 && historyIndex >= 31)
+    if (k == 12 && uptimeMs() - historyAt > 30000 && historyIndex >= 31)
       return 0x1050;
     if (k == 13)
       return 0;
@@ -182,9 +192,9 @@ struct Acquisition {
         if (b[1] == bCmd && pack.parse(b[1], b + 4, b[3])) {
           jbd.good();
           if (bCmd == 3)
-            lastBasic = millis();
+            lastBasic = uptimeMs();
           else
-            cellsAt = millis();
+            cellsAt = uptimeMs();
           bCmd = 0;
         } else
           jbd.bad++;
@@ -214,7 +224,7 @@ struct Acquisition {
       o["out_w"] = round(watts * 100) / 100;
       if (fresh(1) && samples[1].value >= 10)
         o["eff_pct"] = round(1000 * watts / samples[1].value) / 10;
-      if (bmsOK() && abs(int32_t(lastBasic - samples[4].at)) < 2500) {
+      if (bmsOK() && abs(int64_t(lastBasic) - int64_t(samples[4].at)) < 2500) {
         o["load_w"] = round((samples[4].value - pack.a) * pack.v * 100) / 100;
       }
     }
@@ -239,7 +249,7 @@ struct Acquisition {
     for (int i = 0; i < pack.ntc; i++)
       temps.add(pack.temps[i]);
     auto cells = o.createNestedArray("cells_mv");
-    if (cellsAt && millis() - cellsAt < 6000 && pack.count == pack.series)
+    if (cellsAt && uptimeMs() - cellsAt < 6000 && pack.count == pack.series)
       for (int i = 0; i < pack.count; i++)
         cells.add(pack.mv[i]);
   }

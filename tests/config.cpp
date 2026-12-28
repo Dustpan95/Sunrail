@@ -9,6 +9,11 @@ int main() {
   c.write(d.to<JsonObject>());
   for (auto k : {"secret", "admin", "wifiKey", "apKey"})
     assert(!d.containsKey(k));
+  // Round-trip the browser payload. ArduinoJson can borrow pointers from
+  // Config::write, so reading the same document into c would alias its fields.
+  String response;
+  serializeJson(d, response);
+  assert(!deserializeJson(d, response));
   auto ok = [&]() {
     Config t = c;
     return t.read(d.as<JsonObject>());

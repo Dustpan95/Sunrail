@@ -1,6 +1,10 @@
 # Telemetry contract · v0.2.0
 
-Use a unique base topic per gateway. The default is `solar`. All data messages are non-retained QoS 0. The status marker is retained, with a QoS 1 Last Will. A successful local send does not prove that a subscriber received the message. Expire data at the consumer after at least three publish periods and check each payload's quality. Broker reconnect triggers another history pass. There is no persistent real-time queue.
+Use a unique base topic per gateway. The default is `solar`. All data messages are non-retained QoS 0. The status marker is retained, with a QoS 1 Last Will. A successful local send does not prove that a subscriber received the message. Expire data at the consumer after at least three publish periods and check each payload's quality. Broker reconnect immediately schedules current live data and diagnostics, followed by a history pass. There is no persistent real-time queue.
+
+The five-entry queue is nonblocking. Before sending, the publisher drops messages from a previous connection or queued for at least three seconds. This limits the queue delay, not end-to-end delivery time. A full queue drops a live snapshot and retries an unqueued history day on the next available history interval. The diagnostic `drops` counter includes failed enqueues, serialization failures, discarded messages at dequeue and failed publishes. A queue reset on reconnect discards buffered entries without counting them.
+
+If either serial link expires, its live topic continues to report `ok: false` while MQTT is online. The other link keeps polling. Cached totals and history are withheld from MQTT while charger telemetry is stale. Publishing daily records also requires a valid day 00 read within two minutes. A changed day sequence or a recovered day 00 after that timeout invalidates the other offsets and restarts history acquisition and publishing. The local history API can still show cached records during an outage. Check `history_age_s` in diagnostics.
 
 | Suffix below the base topic | Cadence | Contents |
 |---|---|---|
@@ -19,7 +23,7 @@ mosquitto_sub -h BROKER -t 'solar/#' -v
 
 ## Reading the numbers
 
-- `ms` in live messages is a 32-bit uptime tick, not UTC. Use a receive timestamp in the historian. `ok` for the charger requires recent PV voltage and power plus output voltage and current. A charger with an active error can still report good data.
+- `ms` in live messages is a 32-bit uptime tick, not UTC. Use a receive timestamp in the historian. `ok` for the charger requires recent PV voltage and power plus output voltage and current. Internal sensor ages use a 64-bit monotonic clock so old readings cannot become fresh again after a 32-bit wrap. A charger with an active error can still report good data.
 - See [the field map](../include/Registers.h) for IDs, widths and scaling. Each register is read independently, so an entire JSON message is not a simultaneous physical sample. One fast cycle is nominally 980 ms, longer on timeouts. Fast values expire at 8 seconds, background values at 150 seconds and JBD data at 6 seconds. A failed response invalidates its field. Missing, null or expired values must not be recorded as zero.
 - `pv_a` is register 0xEDBD. When unavailable, `pv_a_est` can be calculated from PV watts divided by PV volts above 1 V. `out_w` is charger volts times output amps. `eff_pct` is the output-to-input ratio when input power is at least 10 W. Non-synchronous samples can temporarily exceed 100%.
 - `load_w` is BMS volts times (charger amps minus net battery amps) with current reports within 2.5 seconds. Assumes a single charging source, common DC bus and the BMS seeing every battery amp. Includes inverter input losses. Negative estimates are not clamped. Compare at steady state before using for energy accounting.

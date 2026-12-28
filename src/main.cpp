@@ -1,5 +1,6 @@
 #include "Acquisition.h"
 #include "Config.h"
+#include "Telemetry.h"
 #include "Dashboard.h"
 #include "Firmware.h"
 #include <Arduino.h>
@@ -26,9 +27,6 @@ bool canUpload() {
 }
 bool setupClient() { return ap && http.client().localIP() == WiFi.softAPIP(); }
 
-struct Message {
-  char suffix[32], data[2560];
-};
 QueueHandle_t queueOut = nullptr;
 std::atomic<bool> connected{false};
 std::atomic<int> brokerState{-1};
@@ -75,23 +73,13 @@ void publisher(void *) {
       continue;
     }
     if (xQueueReceive(queueOut, &m, pdMS_TO_TICKS(25))) {
-      if (!client.publish((root + m.suffix).c_str(), m.data, false))
+      if (!m.current(sessions.load()) ||
+          !client.publish((root + m.suffix).c_str(), m.data, false))
         drops++;
       else
         published++;
     }
   }
-}
-void emitJson(const char *suffix, JsonDocument &d) {
-  static Message m;
-  strlcpy(m.suffix, suffix, sizeof m.suffix);
-  if (d.overflowed() || measureJson(d) >= sizeof m.data) {
-    drops++;
-    return;
-  }
-  serializeJson(d, m.data, sizeof m.data);
-  if (!xQueueSend(queueOut, &m, 0))
-    drops++;
 }
 void diag(JsonObject o) {
   o["node"] = node;
@@ -130,57 +118,21 @@ void diag(JsonObject o) {
   o["pid"] = bus.product;
   o["fw"] = bus.firmware & 0x3fff;
   if (bus.historyAt)
-    o["history_age_s"] = (millis() - bus.historyAt) / 1000;
+    o["history_age_s"] = (uptimeMs() - bus.historyAt) / 1000;
 }
 void publishTick() {
-  static uint32_t last = 0, statusAt = 0, dayAt = 0, scanAt = 0;
-  static unsigned seen = 0;
-  static int day = 31;
+  static Telemetry telemetry;
   if (!connected.load())
     return;
-  uint32_t t = millis();
-  bool start = seen != sessions.load();
-  if (start) {
-    seen = sessions.load();
-    day = 0;
-    scanAt = t;
-  }
-  if (start || t - last >= uint32_t(cfg.period) * 1000) {
-    last = t;
-    DynamicJsonDocument d(4608);
-    bus.live(d.to<JsonObject>());
-    d["ms"] = t;
-    emitJson("victron/live", d);
-    if (cfg.bms) {
-      bus.battery(d.to<JsonObject>());
-      d["ms"] = t;
-      emitJson("bms/live", d);
-    }
-  }
-  if (start || t - statusAt >= 30000) {
-    statusAt = t;
-    DynamicJsonDocument d(4096);
-    diag(d.to<JsonObject>());
-    emitJson("diagnostics", d);
-    if (bus.totalLen) {
-      bus.summary(d.to<JsonObject>());
-      emitJson("victron/total", d);
-    }
-  }
-  if (t - scanAt > 900000) {
-    day = 0;
-    scanAt = t;
-  }
-  if (day < 31 && t - dayAt >= 1500 && bus.days[day].valid) {
-    dayAt = t;
-    DynamicJsonDocument d(1536);
-    bus.day(d.to<JsonObject>(), day);
-    char path[32];
-    snprintf(path, sizeof path, "victron/history/%02d", day);
-    emitJson(path, d);
-    day++;
-  } else if (day < 31 && t - scanAt > 65000 && !bus.days[day].valid)
-    day++;
+  const unsigned session = sessions.load();
+  telemetry.tick(bus, session, cfg.period, cfg.bms, diag,
+                 [session](const char *suffix, JsonDocument &d) {
+                   static Message m;
+                   if (m.prepare(suffix, d, session) && xQueueSend(queueOut, &m, 0))
+                     return true;
+                   drops++;
+                   return false;
+                 });
 }
 bool auth(bool post = false) {
   http.sendHeader("Cache-Control", "no-store");
@@ -334,7 +286,7 @@ void setupWeb() {
         a.add(nullptr);
       a.add(bus.samples[j].flag);
       if (bus.samples[j].at)
-        a.add(millis() - bus.samples[j].at);
+        a.add(uptimeMs() - bus.samples[j].at);
       else
         a.add(nullptr);
     }
