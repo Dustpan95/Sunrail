@@ -4,11 +4,21 @@
 
 An ESP32 gateway for Victron SmartSolar VE.Direct HEX and JBD / Overkill Solar battery telemetry. One board reads two UARTs, serves its own dashboard and publishes directly to MQTT over Wi-Fi.
 
-**v0.2.0 · bench candidate** — Compiled for ESP32-WROOM. Tested with simulated protocol frames and browser fixtures. Hardware validation is still required. This is a standalone replacement for an existing sketch. Verify pin assignments and MQTT consumers before upgrading.
+**v0.2.1 · bench candidate** — Compiled for ESP32-WROOM. Tested with simulated protocol frames and browser fixtures. Hardware validation is still required. This is a standalone replacement for an existing sketch. Verify pin assignments and MQTT consumers before upgrading.
 
 ![Sunrail dashboard showing simulated PV, charger and battery readings](docs/dashboard.jpg)
 
-## Start here
+## Get the tested build
+
+Open a successful [Firmware run on main](https://github.com/Dustpan95/Sunrail/actions/workflows/build.yml?query=branch%3Amain) and download **Sunrail-0.2.1** from Artifacts while available. Sign in to GitHub to download. The bundle includes source, checksums, setup notes and both firmware formats. GitHub's source-only ZIP omits the binaries.
+
+- **Existing compatible Sunrail installation** — use `firmware/Sunrail-WROOM.sru` in the [maintenance portal](docs/Updates.md). Keep your saved settings.
+- **Blank spare board** — read [FLASHING.txt](docs/FLASHING.txt) first. The merged USB image overwrites the settings area.
+- **No hardware** — try [the simulated dashboard](https://dustpan95.github.io/Sunrail/). Select **VE.Direct lost** or **BMS lost**, check Diagnostics and switch back to Sunny. Disable the broker by clearing its host in Settings. Reload to reset the simulation.
+
+See the [0.2.1 regression report](docs/Testing.md) for coverage and remaining bench checks.
+
+## Building from source
 
 1. Read the [build list, isolation checks and wiring table](docs/Build.md) **before attaching the serial cables**. Back up existing firmware privately.
 2. To try the console offline, open [web/index.html](web/index.html) from a downloaded copy in a browser. The file preview uses simulated data, never sends settings and saves no credentials.

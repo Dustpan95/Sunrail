@@ -1,6 +1,6 @@
 # Build list and commissioning
 
-Sunrail v0.2.0 · ESP32-WROOM-32 development board · SmartSolar MPPT 100/30 · optional JBD UART BMS
+Sunrail v0.2.1 · ESP32-WROOM-32 development board · SmartSolar MPPT 100/30 · optional JBD UART BMS
 
 This is a read-only monitoring device. Keep all charger, BMS, fuse and disconnect protections independent of the ESP32. First test with the two data cables unplugged. Back up the existing application and flash before replacing firmware. Do not publish a board backup because it can contain credentials.
 

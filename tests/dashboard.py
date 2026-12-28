@@ -2,11 +2,14 @@
 from pathlib import Path
 from playwright.sync_api import sync_playwright
 import os
+import csv
+import json
 root = Path(__file__).resolve().parents[1]
 with sync_playwright() as pw:
     br=pw.chromium.launch(executable_path=os.environ.get("CHROME_PATH"))
-    for width,height in [(1380,940),(390,844)]:
+    for width,height in [(1380,940),(768,1024),(390,844),(320,740)]:
         p=br.new_page(viewport={"width":width,"height":height})
+        p.set_default_timeout(6000)
         errors=[]
         p.on("pageerror",lambda err:errors.append(str(err)))
         p.goto((root/"web/index.html").as_uri())
@@ -24,10 +27,25 @@ with sync_playwright() as pw:
                 with p.expect_download() as download:
                     p.locator("#export").click()
                 assert "CSV" in download.value.suggested_filename.upper()
+                with download.value.path().open() as f:
+                    rows = list(csv.DictReader(f))
+                assert len(rows) == 31 and rows[0]["wh"] == "1340"
+                assert rows[-1]["offset"] == "30" and rows[-1]["errors"] == "0|0|0|0"
             if i==3:
                 p.fill("#filter","EDBB")
                 assert p.locator("tbody tr").count()==1
+                with p.expect_download() as download:
+                    p.locator("#export").click()
+                snapshot = json.loads(download.value.path().read_text())
+                assert snapshot["demo"] and snapshot["v"]["pv_v"] > 0
+                assert all(key not in snapshot for key in ["admin", "apKey", "secret", "wifiKey"])
             if i==4:
+                p.fill("[name=topic]", "s"*80)
+                assert p.evaluate("document.documentElement.scrollWidth <= innerWidth"), width
+                p.fill("[name=name]", "é"*20)
+                p.click("[type=submit]")
+                assert "UTF-8" in p.inner_text("#toast")
+                p.select_option("#units", "F")
                 p.fill('[name=name]',"Bench")
                 p.select_option('[name=vrx]',"17")
                 p.click('[type=submit]')
@@ -35,6 +53,8 @@ with sync_playwright() as pw:
                 p.select_option('[name=vrx]',"16")
                 p.click('[type=submit]')
                 assert p.inner_text("#station")=="Bench"
+                p.locator("nav button").first.click()
+                assert "100.2" in p.inner_text("#dynamic") and "°F" in p.inner_text("#dynamic")
             assert p.evaluate("document.documentElement.scrollWidth <= innerWidth"), (width,i)
         assert not errors,errors
         print("passed",width)
@@ -52,6 +72,20 @@ with sync_playwright() as pw:
     for scene in ["night", "fault", "shade", "day"]:
         p.select_option("#scene", scene)
         assert ("Charger fault" in p.inner_text("#alert")) == (scene == "fault")
+    p.select_option("#scene", "veLost")
+    assert "VE.Direct" in p.inner_text("#alert")
+    assert p.evaluate("!data.v.ok && data.b.ok && data.v.pv_w == null")
+    p.locator("nav button").nth(3).click()
+    p.wait_for_selector("td")
+    assert "Timeout" in p.inner_text("tbody") and "OK" not in p.inner_text("tbody")
+    p.locator("nav button").nth(2).click()
+    p.wait_for_selector("td")
+    assert "Cached records" in p.inner_text("#view")
+    p.select_option("#scene", "bmsLost")
+    assert p.evaluate("data.v.ok && !data.b.ok && data.v.load_w == null")
+    p.select_option("#scene", "day")
+    p.locator("#load").fill("350")
+    assert p.evaluate("data.v.load_w === 350 && data.b.a < 0")
     p.locator("nav button").nth(4).click()
     p.click("#discover")
     p.select_option("#nearby", "Workshop")
@@ -59,22 +93,31 @@ with sync_playwright() as pw:
         assert p.locator(f"[name={key}]").is_disabled()
     assert not p.locator("#image").count()
     live, config = p.evaluate("[data, mock]")
+    p.fill("[name=host]", "")
+    p.uncheck("[name=bms]")
+    p.click("[type=submit]")
+    assert p.evaluate("!data.d.enabled && !data.d.mqtt && !data.b.ok")
+    assert "MQTT off" in p.inner_text("#links")
+    assert p.input_value("[name=ssid]") == "Workshop"
     assert requests == ["https://example.invalid/Sunrail/"] and not errors, (requests, errors)
     p.close()
     print("Passed isolated Pages preview and scenario changes")
 
     # The embedded HTML should land on Settings when connected to the setup AP.
     live["d"].update(ap=True, ota_open=False, slot="ota_0", slot_bytes=1310720)
-    p = br.new_page()
-    p.set_default_timeout(5000)
+    p = br.new_page(viewport={"width":390,"height":844})
+    p.set_default_timeout(6000)
     p.on("pageerror", lambda err: errors.append(str(err)))
     p.on("dialog", lambda dialog: dialog.accept())
     posted = {}
+    connected = True
     def device(route):
         req = route.request
         key = req.url.rsplit("/", 1)[-1]
         if not key:
             return route.fulfill(path=root/"web/index.html", content_type="text/html")
+        if not connected:
+            return route.abort()
         if req.method == "POST":
             assert req.headers["x-sunrail"] == "1"
             if key == "scan":
@@ -86,20 +129,45 @@ with sync_playwright() as pw:
         return route.fulfill(json={"live":live, "config":config}[key])
     p.route("**/*", device)
     p.goto("http://example.invalid/")
+    p.wait_for_selector("#discover")
+    assert p.locator("#links span").first.is_visible()
+    assert p.locator("#sandbox").is_hidden()
+    p.select_option("#units", "F")
+    p.click("[type=submit]")
+    assert "No device changes" in p.inner_text("#toast") and not posted
+    p.reload()
+    p.wait_for_selector("#discover")
+    assert p.input_value("#units") == "F"
     p.click("#discover")
     p.select_option("#nearby", "Bench <test>")
     assert p.input_value("[name=ssid]") == "Bench <test>"
     assert not p.locator("#install").count()
     live["d"].update(ota_open=True, maintenance=True)
     p.wait_for_selector("#image")
+    connected = False
+    p.wait_for_function("offline && !document.querySelector('#install')")
+    assert p.input_value("[name=ssid]") == "Bench <test>"
+    p.click("[type=submit]")
+    assert "Reconnect" in p.inner_text("#toast") and "config" not in posted
+    connected = True
+    p.wait_for_selector("#image")
+    p.set_input_files("#image", {"name":"too-small.sru", "mimeType":"application/octet-stream",
+                                 "buffer":b"X"*512})
+    p.click("#install")
+    assert "ota" not in posted and "valid .sru" in p.inner_text("#toast")
     p.set_input_files("#image", {"name":"test.sru", "mimeType":"application/octet-stream",
                                  "buffer":b"X"*70000})
     p.click("#install")
     p.wait_for_function("document.querySelector('#updateMsg').textContent.includes('Verified')")
     assert posted["ota"] == b"X"*70000
     p.fill("[name=wifiKey]", "simulated-key")
+    p.check("[name=clearWifi]")
+    p.click("[type=submit]")
+    assert "clear option" in p.inner_text("#toast") and "config" not in posted
+    p.uncheck("[name=clearWifi]")
     p.click("[type=submit]")
     p.wait_for_function("document.querySelector('#toast').textContent.includes('Verified')")
+    assert p.input_value("[name=wifiKey]") == ""
     assert posted["config"]["ssid"] == "Bench <test>" and not errors, errors
     print("Passed setup portal, scan, settings and mocked OTA transfer")
     br.close()

@@ -1,0 +1,22 @@
+Sunrail 0.2.1 | Classic ESP32-WROOM-32, 4 MiB | Bench candidate
+Read docs/Build.md and docs/Updates.md before powering equipment.
+Keep a private backup. Disconnect serial equipment for initial commissioning.
+Check both files from the firmware directory with sha256sum -c SHA256SUMS.
+These hashes check integrity. Use only a trusted source.
+
+Already running Sunrail 0.2.0 with the standard two-slot layout?
+Use Sunrail-WROOM.sru through Settings > Firmware & updates.
+After startup, hold BOOT for three seconds and release. Join the maintenance
+network and open http://192.168.4.1/ in a browser. Confirm the new version,
+slot and settings after restart. Keep power stable throughout the update.
+
+Blank spare board only
+FIRST-INSTALL-ONLY-WROOM-4MB.bin is a merged USB image for address 0x0.
+It OVERWRITES the bootloader, partition table, saved settings and first app.
+Never use this file for an upgrade or for OTA. First boot prints the setup AP
+and administrator credentials over USB at 115200 baud. Keep them private.
+
+The MIT license covers Sunrail. Third-party notices accompany this build.
+See platformio.ini for dependencies and versions. Framework sources include
+https://github.com/espressif/arduino-esp32/tree/2.0.17 and
+https://github.com/espressif/esp-idf/tree/v4.4.7.

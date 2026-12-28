@@ -9,3 +9,4 @@ secrets.*
 .DS_Store
 include/Dashboard.h
 _site/
+dist/

@@ -568,7 +568,7 @@
         .links {
           gap: 9px;
         }
-        .links span:first-child {
+        .links .tag {
           display: none;
         }
         nav button {
@@ -655,6 +655,16 @@
         }
       }
 
+      #sample, .detail b {
+        overflow-wrap: anywhere;
+      }
+      .inputs, .inputs > *, .box {
+        min-width: 0;
+      }
+      button:disabled {
+        opacity: 0.6;
+        cursor: default;
+      }
       #sandbox {
         display: flex;
         gap: 16px;
@@ -1236,6 +1246,8 @@
             : '<p class="notice warn mt">No valid daily records yet. Allow a minute after connecting, then check Diagnostics.</p>') +
           line("Last four fault codes", (t.errors || []).join(" · ") || "—") +
           "</div>";
+        if (a.length && (!data.v.ok || data.d.history_age_s == null || data.d.history_age_s >= 120))
+          view.insertAdjacentHTML("afterbegin", '<p class="notice warn">Cached records. The current controller day is unconfirmed.</p>');
         $("#scan").onclick = async () => {
           try {
             toast(await api("rescan", {}));
@@ -1264,6 +1276,10 @@
         119: "Invalid controller settings",
       };
       function troubleshooting(v, b, d) {
+        if (offline) {
+          view.innerHTML = '<div class="box">Reconnect to see current gateway diagnostics.</div>';
+          return;
+        }
         if (!$("#health"))
           view.innerHTML =
             '<div id="health"></div><div class="box mt"><div class="row"><h2>VE.Direct registers</h2><input id="filter" aria-label="Filter registers" placeholder="Filter by ID or name" style="max-width:230px"></div><div id="registers"></div></div>';
@@ -1324,7 +1340,7 @@
               "All enabled connections are responding.</p>") +
           '</div><div class="grid">' +
           link("VE.Direct · UART2", d.ve) +
-          link("JBD · UART1", d.jbd) +
+          (d.bms_enabled ? link("JBD · UART1", d.jbd) : '<div class="box"><h2>JBD · UART1</h2><p class="mt">Polling disabled in Settings.</p></div>') +
           '</div><div class="grid"><div class="box"><h2>Gateway</h2>' +
           line("IP address", esc(d.ip)) +
           line("Wi-Fi signal", fmt(d.rssi, 0) + " dBm") +
@@ -1375,12 +1391,17 @@
         );
       }
       const pins = [13, 14, 16, 17, 18, 19, 21, 22, 23, 25, 26, 27, 32, 33];
-      let flashing = false,
+      let saving = false,
+        flashing = false,
         initial = true;
       function firmwareUI() {
         const d = data.d,
           wrap = $("#fw");
         if (!wrap) return;
+        if (offline) {
+          wrap.innerHTML = "<h2>Firmware & updates</h2><p>Reconnect to the gateway to check update availability.</p>";
+          return;
+        }
         wrap.innerHTML =
           '<div class="row"><h2>Firmware & updates</h2>' +
           tag(
@@ -1450,18 +1471,15 @@
           let msg = $("#updateMsg"),
             progress = $("#progress");
           flashing = true;
-          document
-            .querySelectorAll("button")
-            .forEach((b) => (b.disabled = true));
+          const buttons = document.querySelectorAll("button:not(:disabled)");
+          buttons.forEach((b) => (b.disabled = true));
           msg.textContent = "Uploading…";
           xhr.upload.onprogress = (e) => {
             if (e.lengthComputable) progress.value = (100 * e.loaded) / e.total;
           };
           xhr.onloadend = () => {
             flashing = false;
-            document
-              .querySelectorAll("button")
-              .forEach((b) => (b.disabled = false));
+            buttons.forEach((b) => (b.disabled = false));
             msg.textContent =
               xhr.responseText ||
               "Connection lost. Verify the active version before retrying.";
@@ -1579,7 +1597,7 @@
           field("Wi-Fi SSID · 2.4 GHz", "ssid", 32) +
           field("Wi-Fi password", "wifiKey", 63, "password") +
           field("Clear stored Wi-Fi password", "clearWifi", 0, "checkbox") +
-          '<label>Display temperature on this browser<select id="units"><option value="C">Celsius</option><option value="F">Fahrenheit</option></select></label></div><p>Use a trusted private network. This build uses HTTP and plain MQTT. Changing a password does not require entering the old value here.</p></div><div class="box mt"><h2>MQTT broker</h2><div class="inputs">' +
+          '<label>Temperature · applies immediately in this browser<select id="units"><option value="C">Celsius</option><option value="F">Fahrenheit</option></select></label></div><p>Use a trusted private network. This build uses HTTP and plain MQTT. Changing a password does not require entering the old value here.</p></div><div class="box mt"><h2>MQTT broker</h2><div class="inputs">' +
           field("Host or IPv4 · blank disables", "host", 80) +
           field("Port", "port", 65535, "number") +
           field("Username", "user", 64) +
@@ -1620,6 +1638,16 @@
           );
         }
         $("#units").value = units;
+        // Display preferences belong to this browser and never require a reboot.
+        $("#units").onchange = (e) => {
+          units = e.target.value;
+          if (!demo) {
+            try {
+              localStorage.setItem("sunrail.units", units);
+            } catch {}
+          }
+          toast("Temperature display updated for this browser.");
+        };
         $("#cancel").onclick = settings;
         function sample() {
           $("#sample").textContent = f.elements.topic.value + "/victron/live";
@@ -1628,11 +1656,24 @@
         f.elements.topic.oninput = sample;
         f.onsubmit = async (e) => {
           e.preventDefault();
+          if (saving || flashing) return;
+          if (offline) return toast("Reconnect before saving settings.");
+          if (data.d.pending) return toast("Wait for boot confirmation.");
+          const encoder = new TextEncoder();
+          for (const input of f.querySelectorAll("input[maxlength]:enabled")) {
+            if (encoder.encode(input.value).length > input.maxLength) {
+              input.focus();
+              return toast(input.closest("label").textContent + " exceeds " + input.maxLength + " UTF-8 bytes.");
+            }
+          }
           let a = Object.fromEntries(new FormData(f));
+          if (demo) a.ssid = f.elements.ssid.value;
           for (let k of ["port", "period", "vrx", "vtx", "brx", "btx"])
             a[k] = +a[k];
           for (let k of ["bms", "clearSecret", "clearWifi"])
             a[k] = f.elements[k].checked;
+          if ((a.clearWifi && a.wifiKey) || (a.clearSecret && a.secret))
+            return toast("Choose either a new password or the clear option.");
           if (new Set([a.vrx, a.vtx, a.brx, a.btx]).size !== 4)
             return toast("Choose four unique GPIOs.");
           if (
@@ -1650,6 +1691,9 @@
             return toast(
               "Admin and setup AP keys need 12 characters. Wi-Fi needs 8.",
             );
+          if (!demo && Object.entries(a).every(([key, value]) =>
+              key in C ? value === C[key] : !value))
+            return toast("No device changes to save.");
           if (
             !demo &&
             !confirm(
@@ -1657,18 +1701,23 @@
             )
           )
             return;
+          saving = true;
+          const submit = f.querySelector('[type="submit"]');
+          submit.disabled = true;
           try {
             let result = await api("config", a);
-            units = $("#units").value;
-            try {
-              if (!demo) localStorage.setItem("temp", units);
-            } catch {}
             toast(result);
             if (demo) {
+              saving = false;
               settings();
               update();
-            } else setTimeout(() => location.reload(), 6500);
+            } else {
+              for (const input of f.querySelectorAll('[type="password"]')) input.value = "";
+              setTimeout(() => location.reload(), 6500);
+            }
           } catch (err) {
+            saving = false;
+            submit.disabled = false;
             toast(err.message);
           }
         };
@@ -1679,14 +1728,14 @@
         let bar = $("#sandbox");
         bar.hidden = false;
         bar.innerHTML =
-          '<label>Simulate<select id="scene"><option value="day">Sunny</option><option value="shade">Cloud cover</option><option value="night">Night</option><option value="fault">Hot charger</option></select></label><label>DC load<input id="load" type="range" min="0" max="350" step="5" value="65"><output>65 W</output></label><a href="https://github.com/Dustpan95/Sunrail" target="_blank" rel="noopener">Build on GitHub ↗</a>';
+          '<label>Simulate<select id="scene"><option value="day">Sunny</option><option value="shade">Cloud cover</option><option value="night">Night</option><option value="fault">Hot charger</option><option value="veLost">VE.Direct lost</option><option value="bmsLost">BMS lost</option></select></label><label>DC load<input id="load" type="range" min="0" max="350" step="5" value="65"><output>65 W</output></label><a href="https://github.com/Dustpan95/Sunrail" target="_blank" rel="noopener">Build on GitHub ↗</a>';
         function change() {
           scene = $("#scene").value;
           load = +$("#load").value;
           $("#sandbox output").textContent = load + " W";
           data = fixture(count());
           update();
-          if (page === 3) extra();
+          if (page === 2 || page === 3) extra();
         }
         $("#scene").onchange = change;
         $("#load").oninput = change;
@@ -1694,7 +1743,7 @@
       let mock = {
         name: "Solar station",
         ssid: "",
-        host: "",
+        host: "broker.example",
         user: "",
         topic: "solar",
         port: 1883,
@@ -1725,8 +1774,10 @@
                   : 35.68,
           w = input * 0.967,
           a = w / 13.42,
-          net = a - load / 13.36;
-        return {
+          net = a - load / 13.36,
+          veLost = scene === "veLost",
+          bmsLost = scene === "bmsLost";
+        const frame = {
           v: {
             ok: true,
             pv_v: pvV,
@@ -1771,17 +1822,17 @@
           d: {
             name: mock.name,
             node: "sunrail-demo",
-            version: "0.2.0",
+            version: "0.2.1",
             slot: "app0",
             slot_bytes: 1310720,
             image_bytes: 894976,
             ip: "192.0.2.50",
             wifi: true,
             rssi: -57,
-            mqtt: true,
-            enabled: true,
+            mqtt: !!mock.host,
+            enabled: !!mock.host,
             broker_code: 0,
-            sent: index + 6820,
+            sent: mock.host ? Math.floor((index * 2) / mock.period) + 6820 : 0,
             drops: 0,
             uptime: 62012,
             free: 143012,
@@ -1795,6 +1846,19 @@
             history_age_s: 12,
           },
         };
+        if (veLost) {
+          frame.v = { ok: false };
+          frame.d.ve = { frames: 60631, bad: 0, timeouts: 39, age_ms: 14000 };
+          frame.d.history_age_s = 156;
+        }
+        if (bmsLost || !mock.bms) {
+          frame.b = { ok: false };
+          frame.v.load_w = null;
+          frame.d.jbd = mock.bms
+            ? { frames: 9876, bad: 0, timeouts: 18, age_ms: 12400 }
+            : { frames: 0, bad: 0, timeouts: 0 };
+        }
+        return frame;
       }
       let start = Date.now(),
         count = () => 1800 + Math.floor((Date.now() - start) / 2000);
@@ -1847,7 +1911,9 @@
                 "float_v",
                 "limit_a",
               ][i];
-              return [id, k, fixture(count()).v[k], 0, 60 + i * 70];
+              return scene === "veLost"
+                ? [id, k, null, -3, 14000 + i * 70]
+                : [id, k, fixture(count()).v[k], 0, 60 + i * 70];
             });
           if (path === "history")
             return {
@@ -1902,6 +1968,7 @@
       }
       function update() {
         const { v, b, d } = data;
+        $("#export").disabled = offline;
         $("#station").textContent = d.name || "Solar station";
         $("#links").innerHTML =
           (demo ? tag("Demo data", true) : "") +
@@ -1911,11 +1978,11 @@
           dot(!offline && d.wifi) +
           "Wi-Fi</span><span>" +
           dot(d.enabled ? !offline && d.mqtt : null) +
-          "MQTT</span>";
+          (d.enabled ? "MQTT" : "MQTT off") + "</span>";
         $("#side").innerHTML =
           "<b>" +
           esc(d.node || "Sunrail") +
-          "</b><br>ESP32-WROOM · v0.2.0<br>" +
+          "</b><br>ESP32-WROOM · v0.2.1<br>" +
           dot(!offline && v.ok) +
           (demo
             ? "Simulation"
@@ -1940,12 +2007,16 @@
                       (issues[v.error] || "Check Diagnostics")
                     : b.protect
                       ? "BMS protection active. Review the Battery tab."
-                      : "";
+                      : d.bms_enabled && !b.ok
+                        ? "Waiting for BMS data. Check the JBD link in Diagnostics."
+                        : "";
         $("#alert").innerHTML = msg
           ? '<div class="notice warn">' + msg + "</div>"
           : "";
         if (page === 0) dashboard(v, b, d);
         if (page === 1) packView(b);
+        if (page === 2 && offline) view.innerHTML = '<div class="box">Reconnect to read the controller history.</div>';
+        if (page === 4 && offline && !$("form")) view.innerHTML = '<div class="box">Reconnect to load settings.</div>';
         if (page === 3) troubleshooting(v, b, d);
       }
       async function tick() {
@@ -1953,20 +2024,26 @@
         busy = true;
         try {
           let old = data.d;
+          const wasOffline = offline;
           data = await api("live");
+          offline = false;
+          if (wasOffline && (page === 2 || page === 3 || (page === 4 && !$("form")))) extra();
           if (initial && data.d.ap) go(4);
           initial = false;
           if (
             page === 4 &&
-            (old.pending !== data.d.pending ||
+            (wasOffline || old.pending !== data.d.pending ||
               old.ota_open !== data.d.ota_open ||
               old.slot !== data.d.slot)
           )
             firmwareUI();
-          offline = false;
         } catch {
           offline = true;
-          data = { v: {}, b: {}, d: { ...data.d, wifi: false, mqtt: false } };
+          R = [];
+          H = { days: [], total: {} };
+          data = { v: {}, b: {}, d: { ve: {}, jbd: {}, name: data.d.name, node: data.d.node } };
+          if (page === 2) historyView();
+          if (page === 4) firmwareUI();
         }
         samples.push(point(Date.now(), data));
         samples = samples.filter((r) => r.t > Date.now() - 3600000);
@@ -1974,14 +2051,19 @@
         update();
       }
       async function extra() {
+        if (offline || flashing) return;
         let n = page;
         try {
           if (n === 2) {
-            H = await api("history");
+            let records = await api("history");
+            if (offline) return;
+            H = records;
             if (page === n) historyView();
           }
           if (n === 3) {
-            R = await api("registers");
+            let rows = await api("registers");
+            if (offline) return;
+            R = rows;
             if (page === n) regTable();
           }
           if (n === 4 && !$("form")) {
@@ -1989,6 +2071,14 @@
             if (page === n && !$("form")) settings();
           }
         } catch (e) {
+          if (n === 2) {
+            H = { days: [], total: {} };
+            if (page === n) historyView();
+          }
+          if (n === 3) {
+            R = [];
+            if (page === n) regTable();
+          }
           toast("Could not load " + pages[n] + ". Check the connection.");
         }
       }
@@ -2026,7 +2116,7 @@
           ? [
               Object.keys(H.days[0]).join(","),
               ...H.days.map((r) =>
-                Object.values(r)
+                Object.keys(H.days[0]).map((key) => r[key])
                   .map((v) => (Array.isArray(v) ? v.join("|") : v))
                   .join(","),
               ),
@@ -2054,7 +2144,8 @@
         setTimeout(() => URL.revokeObjectURL(a.href), 3000);
       };
       try {
-        units = localStorage.getItem("temp") || "C";
+        if (!demo && (localStorage.getItem("sunrail.units") || localStorage.getItem("temp")) === "F")
+          units = "F";
       } catch {}
       if (demo)
         for (let i = 0; i < 1800; i++)
