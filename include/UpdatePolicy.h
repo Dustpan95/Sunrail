@@ -8,6 +8,11 @@ static_assert(sizeof(Target) == 13, "12 byte target");
 inline bool openWindow(bool armed, uint32_t now, uint32_t start) {
   return armed && uint32_t(now - start) < MaintenanceMs;
 }
+inline bool slotPair(uint32_t from, size_t fromSize, uint32_t to, size_t toSize) {
+  constexpr uint32_t first = 0x10000, second = first + SlotSize;
+  return fromSize == SlotSize && toSize == SlotSize &&
+         ((from == first && to == second) || (from == second && to == first));
+}
 inline bool validImage(const uint8_t *p, size_t n) {
   // ESP image header followed by a segment header and esp_app_desc_t.
   return n >= 36 && p[0] == 0xe9 && p[1] > 0 && p[1] <= 16 &&

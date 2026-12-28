@@ -79,6 +79,8 @@ with sync_playwright() as pw:
             assert req.headers["x-sunrail"] == "1"
             if key == "scan":
                 return route.fulfill(json={"networks":[{"ssid":"Bench <test>", "rssi":-61}]})
+            if key == "ota":
+                assert req.headers["content-type"] == "application/octet-stream"
             posted[key] = req.post_data_buffer if key == "ota" else req.post_data_json
             return route.fulfill(body="Verified test response")
         return route.fulfill(json={"live":live, "config":config}[key])
@@ -94,7 +96,7 @@ with sync_playwright() as pw:
                                  "buffer":b"X"*70000})
     p.click("#install")
     p.wait_for_function("document.querySelector('#updateMsg').textContent.includes('Verified')")
-    assert b"X"*70000 in posted["ota"]
+    assert posted["ota"] == b"X"*70000
     p.fill("[name=wifiKey]", "simulated-key")
     p.click("[type=submit]")
     p.wait_for_function("document.querySelector('#toast').textContent.includes('Verified')")

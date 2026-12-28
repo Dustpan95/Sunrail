@@ -14,6 +14,17 @@ struct Firmware {
   const char *error = "Choose a Sunrail .sru file.";
   bool active = false, ready = false, pending = false;
   uint32_t lastByte = 0;
+  uint8_t prefix[sunrail::HeaderSize + 36] = {};
+  size_t buffered = 0, declared = 0;
+  bool receiving = false;
+  bool expired() const { return uint32_t(millis() - lastByte) >= 30000; }
+  bool checkTime() {
+    if ((receiving || ready) && expired()) {
+      abort("Update timed out.");
+      return false;
+    }
+    return true;
+  }
   void boot() {
     esp_ota_img_states_t state;
     pending = esp_ota_get_state_partition(esp_ota_get_running_partition(),
@@ -24,27 +35,54 @@ struct Firmware {
     if (active)
       esp_ota_abort(handle);
     mbedtls_sha256_free(&sha);
-    ready = active = false;
+    receiving = ready = active = false;
+    buffered = 0;
     error = why;
     slot = nullptr;
   }
-  void begin() {
+  void begin(size_t length) {
     abort("No usable data received.");
     image = {};
+    if (length < 65536 + sunrail::HeaderSize ||
+        length > sunrail::SlotSize + sunrail::HeaderSize) {
+      abort("Invalid upload length.");
+      return;
+    }
+    declared = length;
     slot = esp_ota_get_next_update_partition(nullptr);
-    if (!slot || slot == esp_ota_get_running_partition() || pending) {
+    const auto *running = esp_ota_get_running_partition();
+    if (pending || !slot || !running ||
+        !sunrail::slotPair(running->address, running->size, slot->address,
+                           slot->size)) {
       abort("No inactive slot or previous boot still pending.");
       return;
     }
+    receiving = true;
     error = nullptr;
     lastByte = millis();
   }
+  void append(const uint8_t *p, size_t len) {
+    if (len && (!image.accept(len) ||
+                mbedtls_sha256_update_ret(&sha, p, len) != 0 ||
+                esp_ota_write(handle, p, len) != ESP_OK))
+      abort("Write failed or excess data.");
+  }
   void write(const uint8_t *p, size_t len) {
-    if (error || !len)
+    if (!receiving || !len || !checkTime())
       return;
     lastByte = millis();
     if (!active) {
-      if (!slot || !image.start(p, len, slot->size)) {
+      // The transport can split either header. Do not erase flash
+      // until the target, declared size and ESP application prefix all pass.
+      size_t take = sizeof prefix - buffered;
+      if (len < take)
+        take = len;
+      memcpy(prefix + buffered, p, take);
+      buffered += take;
+      if (buffered != sizeof prefix)
+        return;
+      if (!image.start(prefix, buffered, slot->size) ||
+          image.size + sunrail::HeaderSize != declared) {
         abort("Wrong board, header or application size.");
         return;
       }
@@ -58,16 +96,22 @@ struct Firmware {
         abort("Digest init failed.");
         return;
       }
-      p += sunrail::HeaderSize;
-      len -= sunrail::HeaderSize;
+      append(prefix + sunrail::HeaderSize, buffered - sunrail::HeaderSize);
+      if (!active)
+        return;
+      p += take;
+      len -= take;
     }
-    if (!image.accept(len) || mbedtls_sha256_update_ret(&sha, p, len) != 0 ||
-        esp_ota_write(handle, p, len) != ESP_OK)
-      abort("Write failed or excess data.");
+    append(p, len);
   }
   void finish() {
-    if (!active || error)
+    if (!receiving || !checkTime())
       return;
+    if (!active) {
+      abort("Incomplete firmware header.");
+      return;
+    }
+    receiving = false;
     uint8_t actual[32];
     if (mbedtls_sha256_finish_ret(&sha, actual) != 0 ||
         !image.complete(actual)) {
@@ -83,7 +127,7 @@ struct Firmware {
     ready = true;
   }
   bool commit() {
-    if (!ready || !slot || error)
+    if (!ready || !slot || error || !checkTime())
       return false;
     ready = false;
     if (esp_ota_set_boot_partition(slot) != ESP_OK) {
@@ -94,14 +138,16 @@ struct Firmware {
     return true;
   }
   void service(bool healthy) {
-    if ((active || ready) && millis() - lastByte > 30000)
-      abort("Update timed out.");
+    checkTime();
     if (!pending)
       return;
-    if (millis() > 20000 && healthy &&
+    // A delayed loop must not approve an image after the trial deadline.
+    if (millis() >= 120000) {
+      esp_ota_mark_app_invalid_rollback_and_reboot();
+      return;
+    }
+    if (millis() >= 20000 && healthy &&
         esp_ota_mark_app_valid_cancel_rollback() == ESP_OK)
       pending = false;
-    if (pending && millis() > 120000)
-      esp_ota_mark_app_invalid_rollback_and_reboot();
   }
 };

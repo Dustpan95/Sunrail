@@ -3,6 +3,7 @@
 #include "Telemetry.h"
 #include "Dashboard.h"
 #include "Firmware.h"
+#include "Provisioning.h"
 #include <Arduino.h>
 #include <ArduinoJson.h>
 #include <DNSServer.h>
@@ -14,6 +15,7 @@
 
 Acquisition bus;
 Config cfg;
+bool configReady = false;
 WebServer http(80);
 String node;
 uint32_t rebootAt = 0;
@@ -158,26 +160,28 @@ void respond(JsonDocument &d) {
   serializeJson(d, data);
   http.send(200, "application/json", data);
 }
-// A single synchronous HTTP client owns each multipart upload. Gate before
-// touching flash, and recheck permissions before selecting the next slot.
-void uploadPart() {
-  auto &part = http.upload();
-  if (part.status == UPLOAD_FILE_START) {
+// Use the raw reader with a bounded read wait. WebServer's multipart reader
+// can block on a stalled client without returning control to loop().
+void uploadPart(HTTPRaw &part) {
+  if (http.header("Content-Type") != "application/octet-stream") {
+    ota.abort("Use a binary Sunrail update.");
+    return;
+  }
+  if (part.status == RAW_START) {
     if (!canUpload() || !setupClient() || http.header("X-Sunrail") != "1" ||
-        !http.authenticate("admin", cfg.admin) || part.name != "firmware" ||
-        !part.filename.endsWith(".sru")) {
-      ota.abort("Maintenance AP, login and .sru required.");
+        !http.authenticate("admin", cfg.admin)) {
+      ota.abort("Maintenance AP and login required.");
       return;
     }
-    ota.begin();
-  } else if (part.status == UPLOAD_FILE_ABORTED)
+    ota.begin(http.clientContentLength());
+  } else if (part.status == RAW_ABORTED)
     ota.abort("Upload cancelled.");
   else if (!canUpload())
     ota.abort("Window closed.");
-  else if (part.status == UPLOAD_FILE_WRITE) {
+  else if (part.status == RAW_WRITE) {
     ota.write(part.buf, part.currentSize);
     bus.tick(cfg.bms);
-  } else if (part.status == UPLOAD_FILE_END)
+  } else if (part.status == RAW_END)
     ota.finish();
 }
 void endUpload() {
@@ -197,6 +201,20 @@ void endUpload() {
   http.send(200, "text/plain", "Verified. Restarting on the new slot.");
   rebootAt = millis();
 }
+// Accept only the raw callback. WebServer also calls generic file handlers
+// for multipart requests, whose upload buffers have a different type.
+class UpdateHandler final : public RequestHandler {
+public:
+  bool canHandle(HTTPMethod method, String url) override {
+    return method == HTTP_POST && url == "/api/ota";
+  }
+  bool canRaw(String url) override { return url == "/api/ota"; }
+  void raw(WebServer &, String, HTTPRaw &part) override { uploadPart(part); }
+  bool handle(WebServer &, HTTPMethod, String) override {
+    endUpload();
+    return true;
+  }
+};
 void scan() {
   if (!auth(true))
     return;
@@ -229,9 +247,9 @@ void scan() {
   respond(d);
 }
 void setupWeb() {
-  const char *fields[] = {"X-Sunrail"};
-  http.collectHeaders(fields, 1);
-  http.on("/api/ota", HTTP_POST, endUpload, uploadPart);
+  const char *fields[] = {"X-Sunrail", "Content-Type"};
+  http.collectHeaders(fields, 2);
+  http.addHandler(new UpdateHandler());
   http.on("/api/scan", HTTP_POST, scan);
   http.on("/api/restart", HTTP_POST, [] {
     if (!auth(true))
@@ -327,10 +345,7 @@ void setupWeb() {
       return;
     }
     // Never forward a saved password to a different network or broker.
-    if ((strcmp(cfg.ssid, next.ssid) && *cfg.wifiKey &&
-         !d["clearWifi"].as<bool>() && !strlen(d["wifiKey"] | "")) ||
-        (strcmp(cfg.host, next.host) && *next.host && *cfg.secret &&
-         !d["clearSecret"].as<bool>() && !strlen(d["secret"] | ""))) {
+    if (!next.destinationOK(cfg, d.as<JsonObject>())) {
       http.send(400, "text/plain",
                 "New destination. Re-enter its password or choose clear.");
       return;
@@ -354,13 +369,15 @@ void setupWeb() {
   http.begin();
 }
 void fallback() {
-  WiFi.mode(WIFI_AP_STA);
-  ap = WiFi.softAP(node.c_str(), cfg.apKey);
-  if (ap) {
-    dns.setTTL(0);
-    dns.start(53, "*", WiFi.softAPIP());
-    Serial.printf("Setup network %s at http://192.168.4.1/\n", node.c_str());
+  ap = WiFi.mode(WIFI_AP_STA) && WiFi.softAP(node.c_str(), cfg.apKey);
+  if (!ap) {
+    WiFi.mode(WIFI_STA);
+    Serial.println("AP start failed. Retrying.");
+    return;
   }
+  dns.setTTL(0);
+  dns.start(53, "*", WiFi.softAPIP());
+  Serial.printf("Setup network %s at http://192.168.4.1/\n", node.c_str());
 }
 void button() {
   static uint32_t pressed = 0;
@@ -378,48 +395,37 @@ void button() {
     openedAt = millis();
     WiFi.setAutoReconnect(false);
     WiFi.disconnect(false, false);
-    if (!ap)
-      fallback();
-    Serial.println("Maintenance AP open for 10 minutes. Release BOOT.");
+    Serial.println("Maintenance enabled for 10 minutes. Release BOOT.");
   }
 }
 void network() {
-  static uint32_t down = 0, attempt = 0;
-  static bool up = false;
+  static sunrail::Provisioning wifi;
   button();
   if (ap)
     dns.processNextRequest();
-  if (maintenance) {
-    if (!sunrail::openWindow(true, millis(), openedAt) && digitalRead(0))
+  if (maintenance && !sunrail::openWindow(true, millis(), openedAt)) {
+    if (digitalRead(0))
       ESP.restart();
     return;
   }
-  if (WiFi.isConnected()) {
-    if (!up) {
-      if (ap) {
-        dns.stop();
-        WiFi.softAPdisconnect(true);
-        ap = false;
-      }
-      Serial.printf("Dashboard http://%s or http://%s.local\n",
-                    WiFi.localIP().toString().c_str(), node.c_str());
-      if (MDNS.begin(node.c_str()))
-        MDNS.addService("http", "tcp", 80);
-      up = true;
-    }
-    down = millis();
-  } else {
-    if (up) {
-      MDNS.end();
-      up = false;
-    }
-    if (!ap && millis() - down > 45000)
-      fallback();
-    if (*cfg.ssid && millis() - attempt > 30000) {
-      attempt = millis();
-      WiFi.reconnect();
-    }
+  const auto action = wifi.step(millis(), *cfg.ssid, WiFi.isConnected(), ap,
+                                maintenance);
+  if (action.lost)
+    MDNS.end();
+  if (action.startAP)
+    fallback();
+  if (action.stopAP && WiFi.mode(WIFI_STA)) {
+    dns.stop();
+    ap = false;
   }
+  if (action.joined) {
+    Serial.printf("Dashboard http://%s or http://%s.local\n",
+                  WiFi.localIP().toString().c_str(), node.c_str());
+    if (MDNS.begin(node.c_str()))
+      MDNS.addService("http", "tcp", 80);
+  }
+  if (action.reconnect)
+    WiFi.reconnect();
 }
 void setup() {
   Serial.begin(115200);
@@ -428,7 +434,12 @@ void setup() {
   ota.boot();
   WiFi.persistent(false);
   WiFi.mode(WIFI_STA);
-  cfg.load();
+  configReady = cfg.load(ota.pending);
+  if (!configReady) {
+    Serial.println("Settings unavailable. UARTs and web disabled. Check NVS and restart.");
+    WiFi.mode(WIFI_OFF);
+    return;
+  }
   node = "sunrail-" + WiFi.macAddress().substring(9);
   node.replace(":", "");
   node.toLowerCase();
@@ -440,8 +451,8 @@ void setup() {
   if (*cfg.ssid) {
     WiFi.setHostname(node.c_str());
     WiFi.begin(cfg.ssid, cfg.wifiKey);
-  } else
-    fallback();
+  }
+  network();
   setupWeb();
   if (*cfg.host) {
     queueOut = xQueueCreate(5, sizeof(Message));
@@ -451,14 +462,24 @@ void setup() {
   }
 }
 void loop() {
+  if (!configReady) {
+    ota.service(false);
+    delay(1000);
+    return;
+  }
   static String input;
   while (Serial.available()) {
     char c = Serial.read();
     if (c == '\r' || c == '\n') {
       if (input == "RESET-LOGIN") {
-        cfg.resetKey();
-        delay(300);
-        ESP.restart();
+        if (ota.pending || rebootAt)
+          Serial.println("Wait for boot confirmation or restart.");
+        else if (!cfg.resetKey())
+          Serial.println("NVS error. Login reset failed.");
+        else {
+          delay(300);
+          ESP.restart();
+        }
       }
       input = "";
     } else if (input.length() < 40)

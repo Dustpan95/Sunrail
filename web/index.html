@@ -1442,11 +1442,10 @@
             )
           )
             return;
-          let body = new FormData();
-          body.append("firmware", file);
           let xhr = new XMLHttpRequest();
           xhr.open("POST", "/api/ota");
           xhr.setRequestHeader("X-Sunrail", "1");
+          xhr.setRequestHeader("Content-Type", "application/octet-stream");
           xhr.timeout = 180000;
           let msg = $("#updateMsg"),
             progress = $("#progress");
@@ -1469,7 +1468,7 @@
             if (xhr.status === 200)
               toast("Restarting. Rejoin your regular Wi-Fi network.");
           };
-          xhr.send(body);
+          xhr.send(file);
         };
       }
       async function networks() {

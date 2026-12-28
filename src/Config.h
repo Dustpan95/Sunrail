@@ -1,7 +1,9 @@
 #pragma once
 #include <Arduino.h>
 #include <ArduinoJson.h>
-#include <Preferences.h>
+#include <nvs.h>
+#include <memory>
+#include <new>
 struct Config {
   char name[33] = "Solar station", ssid[33] = "", wifiKey[64] = "",
        host[81] = "", user[65] = "", secret[97] = "", topic[81] = "solar",
@@ -52,6 +54,9 @@ struct Config {
         !field(o, "apKey", apKey, true) || !field(o, "admin", admin, true) ||
         !field(o, "secret", secret, true))
       return false;
+    for (auto k : {"clearSecret", "clearWifi"})
+      if (o.containsKey(k) && !o[k].is<bool>())
+        return false;
     if (o["clearSecret"] == true)
       secret[0] = 0;
     if (o["clearWifi"] == true)
@@ -84,45 +89,81 @@ struct Config {
            (!*apKey || strlen(apKey) >= 12) &&
            (!*wifiKey || strlen(wifiKey) >= 8);
   }
-  bool store() {
-    Preferences pref;
-    if (!pref.begin("sunrail", false))
-      return false;
+  // A blank edit keeps the stored password only for the same destination.
+  bool destinationOK(const Config &before, JsonObject edit) const {
+    return (!strcmp(before.ssid, ssid) || !*before.wifiKey || !*wifiKey ||
+            strlen(edit["wifiKey"] | "")) &&
+           ((!strcmp(before.host, host) && before.port == port) || !*host ||
+            !*before.secret || !*secret || strlen(edit["secret"] | ""));
+  }
+  bool store() const {
     DynamicJsonDocument doc(2304);
     write(doc.to<JsonObject>(), true);
+    if (doc.overflowed() || !doc.is<JsonObject>())
+      return false;
     String json;
     serializeJson(doc, json);
-    bool ok =
-        !doc.overflowed() && pref.putString("config", json) == json.length();
-    pref.end();
+    if (!json.length() || json.length() != measureJson(doc))
+      return false;
+    nvs_handle_t h;
+    if (nvs_open("sunrail", NVS_READWRITE, &h) != ESP_OK)
+      return false;
+    bool ok = nvs_set_str(h, "config", json.c_str()) == ESP_OK &&
+              nvs_commit(h) == ESP_OK;
+    nvs_close(h);
     return ok;
   }
   void newAccessKey() {
     snprintf(apKey, sizeof apKey, "%08lx%08lx", (unsigned long)esp_random(),
              (unsigned long)esp_random());
+  }
+  bool resetKey() {
+    Config next = *this;
+    next.newAccessKey();
+    snprintf(next.admin, sizeof next.admin, "%08lx%08lx",
+             (unsigned long)esp_random(), (unsigned long)esp_random());
+    if (!next.store())
+      return false;
+    *this = next;
     Serial.printf("Save setup Wi-Fi key: %s\n", apKey);
+    Serial.printf("Save your new web login: admin / %s\n", admin);
+    return true;
   }
-  void resetKey() {
-    newAccessKey();
-    snprintf(admin, sizeof admin, "%08lx%08lx", (unsigned long)esp_random(),
-             (unsigned long)esp_random());
-    if (store())
-      Serial.printf("Save your new web login: admin / %s\n", admin);
-    else
-      Serial.println("NVS error. Check flash.");
-  }
-  void load() {
-    Preferences pref;
-    pref.begin("sunrail", false);
-    String json = pref.getString("config", "");
-    pref.end();
-    DynamicJsonDocument doc(2304);
-    if (deserializeJson(doc, json) || !read(doc.as<JsonObject>())) {
-      *this = Config();
-      resetKey();
-    } else if (!*apKey) {
-      newAccessKey();
-      store();
+  bool load(bool pending = false) {
+    // Keep the original Preferences namespace and string encoding. Distinguish
+    // an absent key from a failed read, bad schema or allocation failure.
+    nvs_handle_t h;
+    auto rc = nvs_open("sunrail", NVS_READONLY, &h);
+    if (rc == ESP_ERR_NVS_NOT_FOUND)
+      return !pending && resetKey();
+    if (rc != ESP_OK)
+      return false;
+    size_t size = 0;
+    rc = nvs_get_str(h, "config", nullptr, &size);
+    if (rc != ESP_OK || size < 3 || size > 2049) {
+      nvs_close(h);
+      return rc == ESP_ERR_NVS_NOT_FOUND && !pending && resetKey();
     }
+    std::unique_ptr<char[]> json(new (std::nothrow) char[size]);
+    bool ok = json && nvs_get_str(h, "config", json.get(), &size) == ESP_OK;
+    nvs_close(h);
+    if (!ok)
+      return false;
+    DynamicJsonDocument doc(2304);
+    Config next;
+    const char *record = json.get();
+    if (deserializeJson(doc, record) || !next.read(doc.as<JsonObject>()))
+      return false;
+    if (!*next.apKey) {
+      // Migrate pre-0.2 configurations only outside a trial boot.
+      if (pending)
+        return false;
+      next.newAccessKey();
+      if (!next.store())
+        return false;
+      Serial.printf("Save setup Wi-Fi key: %s\n", next.apKey);
+    }
+    *this = next;
+    return true;
   }
 };

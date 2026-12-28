@@ -4,10 +4,13 @@
 using esp_ota_handle_t = int;
 using esp_ota_img_states_t = int;
 struct esp_partition_t {
+  uint32_t address = 0x10000;
   uint32_t size = 0x140000;
 };
-static esp_partition_t liveSlot, spare;
+static esp_partition_t liveSlot, spare{0x150000, 0x140000};
 constexpr int ESP_OK = 0, ESP_OTA_IMG_PENDING_VERIFY = 1;
+static unsigned erases;
+static bool beginFails, confirmFails;
 static bool begins = false, writeFails = false, validationFails = false,
             bootFails = false, selected = false, confirmed = false,
             rolledBack = false;
@@ -20,6 +23,8 @@ inline int esp_ota_get_state_partition(const esp_partition_t *, int *p) {
 }
 inline int esp_ota_begin(const esp_partition_t *part, size_t n, int *handle) {
   assert(!begins && part == &spare && n <= part->size);
+  if (beginFails) return -1;
+  ++erases;
   begins = true;
   flash.clear();
   *handle = 7;
@@ -47,6 +52,7 @@ inline int esp_ota_set_boot_partition(const esp_partition_t *p) {
   return bootFails ? -1 : 0;
 }
 inline int esp_ota_mark_app_valid_cancel_rollback() {
+  if (confirmFails) return -1;
   confirmed = true;
   return 0;
 }

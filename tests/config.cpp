@@ -3,7 +3,10 @@
 #include <iostream>
 int main() {
   Config c;
-  c.load();
+  missingSpace = true;
+  assert(!c.load(true) && writes == 0);
+  assert(c.load() && writes == 1);
+  missingSpace = false;
   assert(strlen(c.apKey) >= 12 && strlen(c.admin) >= 12);
   DynamicJsonDocument d(4096);
   c.write(d.to<JsonObject>());
@@ -39,7 +42,7 @@ int main() {
   d["bms"] = false;
   assert(c.read(d.as<JsonObject>()) && c.store());
   Config reboot;
-  reboot.load();
+  assert(reboot.load(true) && writes == 2);
   assert(!reboot.bms && reboot.vrx == 32 && reboot.period == 1 &&
          String(reboot.topic) == "shed/power");
   assert(String(reboot.admin) == "example-value-test" &&
@@ -51,6 +54,74 @@ int main() {
   d["clearSecret"] = true;
   assert(reboot.read(d.as<JsonObject>()) && !*reboot.secret &&
          !*reboot.wifiKey);
+  assert(reboot.destinationOK(c, d.as<JsonObject>()));
+  d["clearWifi"] = "false";
+  assert(!ok());
+  d["clearWifi"] = false;
+  d["clearSecret"] = false;
+  d["ssid"] = "Other SSID";
+  Config changed = c;
+  assert(changed.read(d.as<JsonObject>()));
+  assert(!changed.destinationOK(c, d.as<JsonObject>()));
+  d["clearWifi"] = true;
+  assert(changed.read(d.as<JsonObject>()) &&
+         changed.destinationOK(c, d.as<JsonObject>()));
+  d["host"] = "example.invalid";
+  assert(changed.read(d.as<JsonObject>()) &&
+         !changed.destinationOK(c, d.as<JsonObject>()));
+  d["secret"] = "mock-replacement";
+  assert(changed.read(d.as<JsonObject>()) &&
+         changed.destinationOK(c, d.as<JsonObject>()));
+
+  String original = saved;
+  auto before = writes;
+  for (const String &broken : {String("{}"), String("{broken"), String(2100, 'x')}) {
+    saved = broken;
+    assert(!reboot.load() && saved == broken && writes == before);
+  }
+  saved = original;
+  for (bool *fault : {&failOpen, &failRead}) {
+    *fault = true;
+    assert(!reboot.load() && writes == before && saved == original);
+    *fault = false;
+  }
+  for (bool *fault : {&failSet, &failCommit}) {
+    String key = c.admin, network = c.apKey;
+    *fault = true;
+    assert(!c.resetKey() && key == c.admin && network == c.apKey);
+    assert(original == saved);
+    *fault = false;
+  }
+  assert(!deserializeJson(d, original));
+  d.remove("apKey");
+  saved.clear();
+  serializeJson(d, saved);
+  before = writes;
+  assert(!reboot.load(true) && writes == before);
+  assert(reboot.load() && *reboot.apKey && writes == before + 1);
+  assert(!strcmp(c.admin, reboot.admin) && !strcmp(c.ssid, reboot.ssid));
+  Config full;
+  // Worst-case escaping for fields that permit quotes or backslashes.
+  auto fill = [](auto &s, char value) {
+    memset(s, value, sizeof(s) - 1);
+    s[sizeof(s) - 1] = 0;
+  };
+  fill(full.ssid, '"');
+  fill(full.wifiKey, '"');
+  fill(full.admin, '"');
+  fill(full.apKey, '"');
+  fill(full.secret, '"');
+  fill(full.name, '"');
+  fill(full.host, 'b');
+  fill(full.user, '"');
+  fill(full.topic, '"');
+  assert(full.store() && saved.size() <= 2048);
+  String encoded = saved;
+  assert(reboot.load(true) && reboot.store() && saved == encoded);
+  assert(!handles);
+  std::cout << "Full-length settings round trip: " << encoded.size()
+            << " encoded bytes.\n";
+  std::cout << "NVS error handling, migration and destination changes passed.\n";
   std::cout << "Configuration validation, password redaction and mock flash "
                "persistence passed.\n";
 }
