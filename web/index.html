@@ -1394,6 +1394,68 @@
       let saving = false,
         flashing = false,
         initial = true;
+      let sending = false, simulatedOn = true, simulatedResult = "No simulated command yet.";
+      function chargerUI() {
+        const wrap = $("#chargerControl");
+        if (!wrap || flashing) return;
+        const {v, d, control: c = {}} = data;
+        const known = v.ok && [1, 4].includes(v.mode);
+        const armed = demo || (d.maintenance && d.ap && !d.pending && !!c.challenge);
+        const enabled = known && v.mode === 1;
+        const link = !offline && v.ok;
+        const batteryOK = !d.bms_enabled || (bmsReady(data.b) && c.battery_ok);
+        const allow = armed && link && !sending && !saving && !c.busy;
+        const reason = offline ? "Reconnect to check charger status."
+          : demo ? "Simulation only. Changes stay in this tab."
+          : c.busy || sending ? "Waiting for the charger. Do not repeat the command."
+          : !d.maintenance ? "Locked. After startup hold BOOT for 3 seconds, release and join the maintenance AP at 192.168.4.1."
+          : !armed ? "Locked. Wait for refresh on the maintenance AP."
+          : "Maintenance open. Switching off stops solar charging and can drain the battery.";
+        wrap.innerHTML = '<div class="row"><h2>Solar charger</h2>' +
+          tag(demo ? "Simulation" : armed ? "Maintenance" : "Locked", !armed) + '</div>' +
+          line("Charger switch", known ? enabled ? "Enabled" : "Disabled" : "Unknown") +
+          line("Charging stage", link ? stages[v.stage] || "Unknown" : "No data") +
+          line("Output current", link && v.out_a != null ? fmt(v.out_a, 1) + " A" : "—") +
+          '<p class="mt">' + reason + '</p>' +
+          (!link ? '<p class="notice warn">Live charger data required.</p>'
+          : !batteryOK ? '<p class="notice warn">Enable blocked. Check BMS link, protection and charge FET.</p>'
+          : !d.bms_enabled ? '<p class="notice warn">BMS polling off. No battery check available.</p>' : '') +
+          '<div class="actions"><button type="button" id="disableCharge">Disable charging</button>' +
+          '<button type="button" id="enableCharge">Enable charging</button></div>' +
+          '<p id="commandResult" role="status" class="mt"></p>';
+        $("#commandResult").textContent = c.status || "";
+        $("#disableCharge").disabled = !allow || (known && !enabled);
+        $("#enableCharge").disabled = !allow || !batteryOK || !!v.error || enabled || v.stage !== 0;
+        function bmsReady(b) { return b.ok && !b.protect && (b.fets & 1); }
+        async function command(enable) {
+          if (!allow || sending || flashing || saving) return;
+          const warning = enable
+            ? "Enable solar charging? Verify the battery and charger are ready."
+            : "Disable solar charging? The battery will supply connected loads until charging is enabled again.";
+          if (!confirm((demo ? "SIMULATION · " : d.name + " · ") + warning)) return;
+          sending = true;
+          chargerUI();
+          try {
+            if (demo) {
+              simulatedOn = enable;
+              simulatedResult = "Simulated switch " + (enable ? "enabled." : "disabled.");
+              data = fixture(count());
+              update();
+            } else {
+              toast(await api("charger", {enable, challenge: c.challenge}));
+            }
+          } catch (err) {
+            toast("Check the switch before retrying. " + err.message);
+          } finally {
+            if (!demo) delete c.challenge;
+            sending = false;
+            chargerUI();
+            if (!demo) tick();
+          }
+        }
+        $("#disableCharge").onclick = () => command(false);
+        $("#enableCharge").onclick = () => command(true);
+      }
       function firmwareUI() {
         const d = data.d,
           wrap = $("#fw");
@@ -1584,7 +1646,7 @@
           );
         }
         view.innerHTML =
-          '<form><div class="box"><h2>Station & access</h2><div class="inputs">' +
+          '<div id="chargerControl" class="box"></div><form class="mt"><div class="box"><h2>Station & access</h2><div class="inputs">' +
           field("Station name", "name", 32) +
           field(
             "New admin password · 12+ characters",
@@ -1605,7 +1667,7 @@
           field("Base topic", "topic", 80) +
           field("Publish interval · seconds", "period", 300, "number") +
           field("Clear stored broker password", "clearSecret", 0, "checkbox") +
-          '</div><p>Publishes to <code id="sample"></code> and sibling topics. The broker has no control channel.</p></div><div class="box mt"><h2>Serial connections</h2><p class="mt">Select four distinct ESP32 GPIOs. Match the wiring before saving. The controller and BMS settings are read-only.</p><div class="inputs">' +
+          '</div><p>Publishes to <code id="sample"></code> and sibling topics. The broker has no control channel.</p></div><div class="box mt"><h2>Serial connections</h2><p class="mt">Select four distinct ESP32 GPIOs. Match the wiring before saving. Serial settings do not change battery or charger limits.</p><div class="inputs">' +
           field("VE.Direct RX · 19200", "vrx", 0, "pin") +
           field("VE.Direct TX", "vtx", 0, "pin") +
           field("JBD RX · 9600", "brx", 0, "pin") +
@@ -1617,6 +1679,7 @@
         let f = $("form");
         $("#discover").onclick = networks;
         firmwareUI();
+        chargerUI();
         if (demo) {
           for (let k of [
             "ssid",
@@ -1656,7 +1719,7 @@
         f.elements.topic.oninput = sample;
         f.onsubmit = async (e) => {
           e.preventDefault();
-          if (saving || flashing) return;
+          if (saving || flashing || sending || data.control?.busy) return;
           if (offline) return toast("Reconnect before saving settings.");
           if (data.d.pending) return toast("Wait for boot confirmation.");
           const encoder = new TextEncoder();
@@ -1761,12 +1824,12 @@
             10 * Math.sin(index / 7) +
             4 * Math.sin(index / 2) -
             88 * Math.pow(Math.max(0, Math.cos(index / 49)), 16),
-          mode = scene === "night" ? 0 : scene === "fault" ? 2 : 3,
+          mode = scene === "fault" ? 2 : scene === "night" || !simulatedOn ? 0 : 3,
           sun = mode === 3 ? (scene === "shade" ? 0.22 : 1) : 0,
           input = pv * sun,
           pvV =
             mode === 0
-              ? 0
+              ? (scene === "night" ? 0 : 42.5)
               : mode === 2
                 ? 43.2
                 : scene === "shade"
@@ -1778,8 +1841,14 @@
           veLost = scene === "veLost",
           bmsLost = scene === "bmsLost";
         const frame = {
+          control: {
+            busy: false,
+            status: simulatedResult,
+            battery_ok: !mock.bms || !bmsLost,
+          },
           v: {
             ok: true,
+            mode: simulatedOn ? 1 : 4,
             pv_v: pvV,
             pv_a: pvV ? input / pvV : 0,
             pv_w: input,
@@ -1790,7 +1859,7 @@
             error: mode === 2 ? 17 : 0,
             tracker: mode === 3 ? 2 : 0,
             temp_c: mode === 2 ? 89 : mode === 0 ? 18.5 : 37.9,
-            off_mask: mode === 0 ? 1 : mode === 2 ? 16 : 0,
+            off_mask: (scene === "night" ? 1 : 0) | (simulatedOn ? 0 : 4) | (mode === 2 ? 16 : 0),
             load_w: mock.bms ? load : null,
             eff_pct: input > 10 ? 96.7 : null,
             today_kwh: 1.34,
@@ -1822,7 +1891,7 @@
           d: {
             name: mock.name,
             node: "sunrail-demo",
-            version: "0.2.1",
+            version: "0.3.0",
             slot: "app0",
             slot_bytes: 1310720,
             image_bytes: 894976,
@@ -1982,7 +2051,7 @@
         $("#side").innerHTML =
           "<b>" +
           esc(d.node || "Sunrail") +
-          "</b><br>ESP32-WROOM · v0.2.1<br>" +
+          "</b><br>ESP32-WROOM · v0.3.0<br>" +
           dot(!offline && v.ok) +
           (demo
             ? "Simulation"
@@ -2017,6 +2086,7 @@
         if (page === 1) packView(b);
         if (page === 2 && offline) view.innerHTML = '<div class="box">Reconnect to read the controller history.</div>';
         if (page === 4 && offline && !$("form")) view.innerHTML = '<div class="box">Reconnect to load settings.</div>';
+        if (page === 4) chargerUI();
         if (page === 3) troubleshooting(v, b, d);
       }
       async function tick() {
@@ -2125,7 +2195,7 @@
               {
                 demo,
                 captured: new Date().toISOString(),
-                ...data,
+                v: data.v, b: data.b, d: data.d,
                 registers: page === 3 ? R : undefined,
               },
               null,

@@ -27,7 +27,7 @@ jobs:
       - run: python tools/release.py
       - uses: actions/upload-artifact@v4
         with:
-          name: Sunrail-0.2.1
+          name: Sunrail-0.3.0
           path: dist/
           include-hidden-files: true
           if-no-files-found: error

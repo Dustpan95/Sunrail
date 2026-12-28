@@ -4,19 +4,21 @@
 
 An ESP32 gateway for Victron SmartSolar VE.Direct HEX and JBD / Overkill Solar battery telemetry. One board reads two UARTs, serves its own dashboard and publishes directly to MQTT over Wi-Fi.
 
-**v0.2.1 · bench candidate** — Compiled for ESP32-WROOM. Tested with simulated protocol frames and browser fixtures. Hardware validation is still required. This is a standalone replacement for an existing sketch. Verify pin assignments and MQTT consumers before upgrading.
+**v0.3.0 · bench candidate** — Compiled for ESP32-WROOM. Tested with simulated protocol frames and browser fixtures. Hardware validation is still required. This is a standalone replacement for an existing sketch. Verify pin assignments and MQTT consumers before upgrading.
 
 ![Sunrail dashboard showing simulated PV, charger and battery readings](docs/dashboard.jpg)
 
+**New in 0.3.0** — Try **Settings → Solar charger** in the [simulator](https://dustpan95.github.io/Sunrail/). Disable charging, then enable it at night to see how the switch differs from the actual stage. Review [control requirements and recovery](docs/Control.md) before connecting any equipment.
+
 ## Get the tested build
 
-Open a successful [Firmware run on main](https://github.com/Dustpan95/Sunrail/actions/workflows/build.yml?query=branch%3Amain) and download **Sunrail-0.2.1** from Artifacts while available. Sign in to GitHub to download. The bundle includes source, checksums, setup notes and both firmware formats. GitHub's source-only ZIP omits the binaries.
+Open a successful [Firmware run on main](https://github.com/Dustpan95/Sunrail/actions/workflows/build.yml?query=branch%3Amain) and download **Sunrail-0.3.0** from Artifacts while available. Sign in to GitHub to download. The bundle includes source, checksums, setup notes and both firmware formats. GitHub's source-only ZIP omits the binaries.
 
 - **Existing compatible Sunrail installation** — use `firmware/Sunrail-WROOM.sru` in the [maintenance portal](docs/Updates.md). Keep your saved settings.
 - **Blank spare board** — read [FLASHING.txt](docs/FLASHING.txt) first. The merged USB image overwrites the settings area.
 - **No hardware** — try [the simulated dashboard](https://dustpan95.github.io/Sunrail/). Select **VE.Direct lost** or **BMS lost**, check Diagnostics and switch back to Sunny. Disable the broker by clearing its host in Settings. Reload to reset the simulation.
 
-See the [0.2.1 regression report](docs/Testing.md) for coverage and remaining bench checks.
+See the [0.3.0 regression report](docs/Testing.md) for coverage and remaining bench checks.
 
 ## Building from source
 
@@ -46,7 +48,7 @@ After a single USB install, use **Settings → Scan Wi-Fi** or enter a hidden SS
 | JBD · UART1 · 9600 8N1 | RX 26, TX 27 via verified compatible interface | Voltage, signed current, capacity, SOC, temperatures, FETs, protection, balancing and individual cells |
 | USB · UART0 · 115200 | Reserved | First-run provisioning, IP and login recovery |
 
-The firmware sends read requests, product identification and ping only. It has no charger or BMS control actions. The 46 scalar definitions in [Registers.h](include/Registers.h) are a selected map for SmartSolar 100/30. Firmware versions and accessories determine which values exist. The console distinguishes unavailable values from zero. The system does not implement every vendor register, VictronConnect configuration writes or full-rate historical replay.
+Normal operation is read-only. [Manual solar charger control](docs/Control.md) requires the physically opened maintenance AP and an authenticated operator. BMS switching and MQTT commands are disabled. The 46 scalar definitions in [Registers.h](include/Registers.h) are a selected map for SmartSolar 100/30. Firmware versions and accessories determine which values exist. The console distinguishes unavailable values from zero. The system does not implement every vendor register, VictronConnect configuration writes or full-rate historical replay.
 
 **Overview** displays the power path, estimated DC load and a rolling 5, 15 or 60 minute browser trend. **Battery** shows individual cells and active protection flags. **History** exports CSV records for today and up to 30 prior controller days. **Diagnostics** shows register IDs, reply flags, last report age, link counters and troubleshooting suggestions. JSON exports include station details. Review them before sharing.
 

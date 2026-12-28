@@ -1,4 +1,5 @@
 #include "Acquisition.h"
+#include "CommandGate.h"
 #include "Config.h"
 #include "Telemetry.h"
 #include "Dashboard.h"
@@ -24,11 +25,16 @@ uint32_t openedAt = 0;
 DNSServer dns;
 Firmware ota;
 bool canUpload() {
-  return ap && sunrail::openWindow(maintenance, millis(), openedAt) &&
+  return !bus.control.busy() && ap && sunrail::openWindow(maintenance, millis(), openedAt) &&
          !ota.pending && !rebootAt;
 }
 bool setupClient() { return ap && http.client().localIP() == WiFi.softAPIP(); }
 
+CommandGate gate;
+bool commandWindow() {
+  return ap && sunrail::openWindow(maintenance, millis(), openedAt) &&
+         !ota.pending && !ota.receiving && !ota.ready && !rebootAt;
+}
 QueueHandle_t queueOut = nullptr;
 std::atomic<bool> connected{false};
 std::atomic<int> brokerState{-1};
@@ -93,7 +99,7 @@ void diag(JsonObject o) {
   o["maintenance"] = maintenance;
   o["ota_open"] = canUpload();
   o["pending"] = ota.pending;
-  o["version"] = "0.2.1";
+  o["version"] = "0.3.0";
   o["slot"] = esp_ota_get_running_partition()->label;
   auto next = esp_ota_get_next_update_partition(nullptr);
   if (next)
@@ -251,11 +257,23 @@ void setupWeb() {
   http.collectHeaders(fields, 2);
   http.addHandler(new UpdateHandler());
   http.on("/api/scan", HTTP_POST, scan);
+  http.on("/api/charger", HTTP_POST, [] {
+    if (!auth(true)) return;
+    const String body = http.arg("plain");
+    const int result = http.header("Content-Type") != "application/json" ? 400 :
+        gate.submit(bus, commandWindow() && setupClient(), cfg.bms,
+                    body.c_str(), body.length());
+    const char *message = "Expected enable and challenge.";
+    if (result == 403) message = "Use the physically opened maintenance AP.";
+    if (result == 409) message = "Check live links, battery permission and command status. Wait for refresh.";
+    if (result == 202) message = "Request accepted. Wait for charger readback.";
+    http.send(result, "text/plain", message);
+  });
   http.on("/api/restart", HTTP_POST, [] {
     if (!auth(true))
       return;
-    if (ota.pending) {
-      http.send(409, "text/plain", "Waiting for boot confirmation.");
+    if (ota.pending || bus.control.busy()) {
+      http.send(409, "text/plain", "Waiting for boot confirmation or command completion.");
       return;
     }
     http.send(200, "text/plain", "Restarting.");
@@ -287,6 +305,14 @@ void setupWeb() {
     bus.live(d.createNestedObject("v"));
     bus.battery(d.createNestedObject("b"));
     diag(d.createNestedObject("d"));
+    auto c = d.createNestedObject("control");
+    c["busy"] = bus.control.busy();
+    c["status"] = bus.control.status;
+    c["battery_ok"] = bus.chargeAllowed(cfg.bms);
+    if (commandWindow() && setupClient()) {
+      auto token = gate.issue(bus.control, true, esp_random());
+      if (token) c["challenge"] = token;
+    }
     respond(d);
   });
   http.on("/api/registers", HTTP_GET, [] {
@@ -331,8 +357,8 @@ void setupWeb() {
   http.on("/api/config", HTTP_POST, [] {
     if (!auth(true))
       return;
-    if (ota.pending || rebootAt) {
-      http.send(409, "text/plain", "Wait for boot confirmation.");
+    if (ota.pending || rebootAt || bus.control.busy()) {
+      http.send(409, "text/plain", "Wait for boot confirmation or command completion.");
       return;
     }
     DynamicJsonDocument d(3072);
@@ -393,6 +419,7 @@ void button() {
     held = true;
     maintenance = true;
     openedAt = millis();
+    gate.challenge = 0;
     WiFi.setAutoReconnect(false);
     WiFi.disconnect(false, false);
     Serial.println("Maintenance enabled for 10 minutes. Release BOOT.");
@@ -472,7 +499,7 @@ void loop() {
     char c = Serial.read();
     if (c == '\r' || c == '\n') {
       if (input == "RESET-LOGIN") {
-        if (ota.pending || rebootAt)
+        if (ota.pending || rebootAt || bus.control.busy())
           Serial.println("Wait for boot confirmation or restart.");
         else if (!cfg.resetKey())
           Serial.println("NVS error. Login reset failed.");
@@ -485,7 +512,7 @@ void loop() {
     } else if (input.length() < 40)
       input += c;
   }
-  bus.tick(cfg.bms);
+  bus.tick(cfg.bms, commandWindow());
   network();
   publishTick();
   http.handleClient();

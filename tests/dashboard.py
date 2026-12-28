@@ -87,6 +87,21 @@ with sync_playwright() as pw:
     p.locator("#load").fill("350")
     assert p.evaluate("data.v.load_w === 350 && data.b.a < 0")
     p.locator("nav button").nth(4).click()
+    p.once("dialog", lambda d: d.dismiss())
+    p.click("#disableCharge")
+    assert p.evaluate("data.v.mode===1")
+    p.on("dialog", lambda d: d.accept())
+    p.click("#disableCharge")
+    assert p.evaluate("data.v.mode===4 && data.v.pv_w===0 && data.v.out_a===0 && data.b.a<0")
+    p.select_option("#scene", "bmsLost")
+    assert p.is_disabled("#enableCharge")
+    p.select_option("#scene", "veLost")
+    assert p.is_disabled("#disableCharge") and p.is_disabled("#enableCharge")
+    p.select_option("#scene", "night")
+    p.click("#enableCharge")
+    assert p.evaluate("data.v.mode===1 && data.v.stage===0 && !data.v.out_a")
+    p.select_option("#scene", "day")
+    assert p.evaluate("data.v.out_a>0")
     p.click("#discover")
     p.select_option("#nearby", "Workshop")
     for key in ["wifiKey", "admin", "apKey", "secret", "ssid"]:
@@ -104,6 +119,7 @@ with sync_playwright() as pw:
     print("Passed isolated Pages preview and scenario changes")
 
     # The embedded HTML should land on Settings when connected to the setup AP.
+    live["control"] = {"status":"No requests", "battery_ok": True}
     live["d"].update(ap=True, ota_open=False, slot="ota_0", slot_bytes=1310720)
     p = br.new_page(viewport={"width":390,"height":844})
     p.set_default_timeout(6000)
@@ -122,6 +138,9 @@ with sync_playwright() as pw:
             assert req.headers["x-sunrail"] == "1"
             if key == "scan":
                 return route.fulfill(json={"networks":[{"ssid":"Bench <test>", "rssi":-61}]})
+            if key == "charger":
+                assert req.post_data_json == {"enable":False, "challenge": 3012345678}
+                live["control"] = {"busy":True, "status":"Checking product"}
             if key == "ota":
                 assert req.headers["content-type"] == "application/octet-stream"
             posted[key] = req.post_data_buffer if key == "ota" else req.post_data_json
@@ -142,10 +161,20 @@ with sync_playwright() as pw:
     p.select_option("#nearby", "Bench <test>")
     assert p.input_value("[name=ssid]") == "Bench <test>"
     assert not p.locator("#install").count()
+    assert p.is_disabled("#disableCharge") and p.is_disabled("#enableCharge")
     live["d"].update(ota_open=True, maintenance=True)
+    live["control"]["challenge"] = 3012345678
     p.wait_for_selector("#image")
+    p.click("#disableCharge")
+    p.wait_for_function("data.control.busy")
+    assert p.is_disabled("#disableCharge") and p.is_disabled("#enableCharge")
+    assert "charger" in posted and p.input_value("[name=ssid]") == "Bench <test>"
+    live["control"] = {"busy":False, "status":"Verified disabled.", "battery_ok":True}
+    live["v"].update(mode=4,stage=0,out_a=0)
+    p.wait_for_function("document.querySelector('#commandResult').textContent.includes('Verified disabled')")
     connected = False
     p.wait_for_function("offline && !document.querySelector('#install')")
+    assert p.is_disabled("#disableCharge") and p.is_disabled("#enableCharge")
     assert p.input_value("[name=ssid]") == "Bench <test>"
     p.click("[type=submit]")
     assert "Reconnect" in p.inner_text("#toast") and "config" not in posted

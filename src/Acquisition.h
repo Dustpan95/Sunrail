@@ -2,6 +2,7 @@
 #include <Arduino.h>
 #include <ArduinoJson.h>
 #include "Registers.h"
+#include "ChargerControl.h"
 using namespace wire;
 // A disconnected sensor may stay offline for more than one millis() cycle.
 // Use monotonic 64-bit time for sample age, keeping short poll timers 32-bit.
@@ -28,6 +29,18 @@ struct Link {
 };
 struct Acquisition {
   Link ve, jbd;
+  ChargerControl control;
+  bool chargeAllowed(bool bms) const {
+    return !bms || (bmsOK() && !pack.protect && (pack.fets & 1));
+  }
+  void modeSample(int mode) {
+    for (int j = 0; j < NR; ++j)
+      if (regs[j].id == 0x0200) {
+        samples[j].value = mode;
+        samples[j].flag = mode < 0 ? -1 : 0;
+        samples[j].at = uptimeMs();
+      }
+  }
   Hex decoder;
   Jbd parser;
   Pack pack;
@@ -128,8 +141,7 @@ struct Acquisition {
       }
   }
   uint16_t nextId() {
-    // Alternate a fast scan with background slots. No SET, reboot, bootloader
-    // or history-clear commands are exposed, including from the web interface.
+    // Ordinary polling is read-only. Manual transactions run between polls.
     int k = slot;
     slot = (slot + 1) % 14;
     if (k < FAST)
@@ -149,12 +161,18 @@ struct Acquisition {
       slow = FAST;
     return regs[j].id;
   }
-  void tick(bool bmsEnabled) {
+  void tick(bool bmsEnabled, bool armed = false) {
+    tickBattery(bmsEnabled, millis());
+    control.valid(uptimeMs(), armed);
     while (Serial2.available()) {
       int r = decoder.feed(Serial2.read());
       if (r < 0)
         ve.bad++;
-      if (r == 1)
+      if (r != 1) continue;
+      if (control.inFlight) {
+        int mode = control.reply(decoder.bytes, decoder.n);
+        if (mode >= 0) modeSample(mode);
+      } else
         reply();
     }
     uint32_t now = millis();
@@ -170,6 +188,16 @@ struct Acquisition {
     }
     if (!waiting && now - sent >= 70) {
       sent = now;
+      if (control.busy()) {
+        char buf[12];
+        auto request = control.request(uptimeMs(), armed && veOK(),
+                                       chargeAllowed(bmsEnabled), buf);
+        if (request) {
+          if (control.step == ChargerControl::Write) modeSample(-1);
+          Serial2.print(request);
+        }
+        return;
+      }
       waiting = nextId();
       if (waiting == 1)
         Serial2.print(":154\n");
@@ -181,6 +209,8 @@ struct Acquisition {
         Serial2.print(req);
       }
     }
+  }
+  void tickBattery(bool bmsEnabled, uint32_t now) {
     if (!bmsEnabled)
       return;
     while (Serial1.available()) {

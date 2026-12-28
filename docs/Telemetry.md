@@ -1,4 +1,4 @@
-# Telemetry contract · v0.2.1
+# Telemetry contract · v0.3.0
 
 Use a unique base topic per gateway. The default is `solar`. All data messages are non-retained QoS 0. The status marker is retained, with a QoS 1 Last Will. A successful local send does not prove that a subscriber received the message. Expire data at the consumer after at least three publish periods and check each payload's quality. Broker reconnect immediately schedules current live data and diagnostics, followed by a history pass. There is no persistent real-time queue.
 
@@ -37,7 +37,7 @@ All routes require the device login. The dashboard does not need an Internet con
 
 | Path | Body |
 |---|---|
-| /api/live | Object with v (controller), b (pack) and d (diagnostics) |
+| /api/live | Object with v (controller), b (pack) d (diagnostics) and control (manual charger request status) |
 | /api/config | Station settings with password fields omitted |
 | /api/history | Total summary and populated daily rows |
 | /api/registers | Arrays of ID, field, value, flag and last reply age in ms |
@@ -47,3 +47,9 @@ Register flags are −1 waiting, −2 no value or wrong width, −3 timeout, 0 a
 POST requests require the custom header `X-Sunrail: 1`. Use the dashboard to submit a complete configuration to /api/config (restart required) or request a fresh history pass via /api/rescan. Blank passwords keep the stored value unless the matching clear checkbox is selected. No endpoint accepts arbitrary serial commands.
 
 POST /api/scan starts or polls a Wi-Fi scan (202 while pending, then up to 24 SSIDs with RSSI and open status). POST /api/restart restarts without saving. POST /api/ota accepts the complete .sru file as the raw request body with `Content-Type: application/octet-stream` and a matching Content-Length. This replaces the 0.2.0 multipart API. Only the authenticated, physically armed maintenance AP accepts updates. Use the UI served by the installed firmware. See [Updates](Updates.md). Firmware diagnostics include version, slot, image_bytes, slot_bytes, pending, maintenance and ota_open.
+
+### Charger switch
+
+Use [the maintenance procedure](Control.md). An authenticated maintenance AP client receives a short-lived challenge under `control.challenge` in the live response. The dashboard sends a JSON POST to `/api/charger` with exactly a Boolean `enable` and unsigned integer `challenge`. The challenge expires after 30 seconds and is consumed on acceptance. There is a five-second interval between accepted requests. The control object is excluded from dashboard exports and MQTT.
+
+HTTP 202 starts checks. Only the subsequent `control.status` reports the outcome. Inspect `control.busy`, `v.mode`, `v.stage` and `v.out_a` before proceeding. A 400 indicates malformed input, 403 indicates missing authorization or wrong interface and 409 indicates a stale challenge, unavailable telemetry, battery block, busy transaction or cooldown. Never automatically retry. The AP and physical button complement HTTP authentication. HTTP itself is unencrypted.
