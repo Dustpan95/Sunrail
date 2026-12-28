@@ -654,6 +654,54 @@
           max-width: 40%;
         }
       }
+
+      #sandbox {
+        display: flex;
+        gap: 16px;
+        align-items: center;
+        flex-wrap: wrap;
+        padding: 12px 16px;
+        margin: 16px 0 0;
+        border-radius: 11px;
+        border: 1px solid #cddfe8;
+        background: #e5eef4;
+      }
+      #sandbox a {
+        margin-left: auto;
+        color: #175c90;
+        text-decoration: none;
+        font-weight: 650;
+      }
+      #sandbox label {
+        display: flex;
+        align-items: center;
+        gap: 9px;
+      }
+      #sandbox input {
+        width: 106px;
+        accent-color: var(--teal);
+        padding: 0;
+      }
+      #sandbox output {
+        width: 44px;
+        text-align: right;
+        font-variant-numeric: tabular-nums;
+      }
+      @media (max-width: 740px) {
+        #sandbox {
+          gap: 10px;
+          padding: 10px;
+        }
+        #sandbox label {
+          font-size: 12px;
+        }
+        #sandbox a {
+          font-size: 12px;
+        }
+        #sandbox input {
+          width: 85px;
+        }
+      }
     </style>
   </head>
   <body>
@@ -682,6 +730,7 @@
         <span id="station">Solar station</span>
         <div class="links" id="links"></div>
       </header>
+      <div id="sandbox" hidden></div>
       <div class="heading">
         <div>
           <h1 id="title"></h1>
@@ -1405,6 +1454,25 @@
           (demo ? "Apply to demo" : "Save and restart") +
           '</button><button type="button" id="cancel">Discard changes</button></div></form>';
         let f = $("form");
+        if (demo) {
+          for (let k of [
+            "ssid",
+            "user",
+            "secret",
+            "admin",
+            "wifiKey",
+            "clearWifi",
+            "clearSecret",
+          ]) {
+            let input = f.elements[k];
+            input.disabled = true;
+            input.placeholder = "Disabled in demo";
+          }
+          f.insertAdjacentHTML(
+            "afterbegin",
+            '<p class="notice warn">Simulation only. Credentials are disabled. Changes stay in this tab until reload.</p>',
+          );
+        }
         $("#units").value = units;
         $("#cancel").onclick = settings;
         function sample() {
@@ -1444,7 +1512,7 @@
             let result = await api("config", a);
             units = $("#units").value;
             try {
-              localStorage.setItem("temp", units);
+              if (!demo) localStorage.setItem("temp", units);
             } catch {}
             toast(result);
             if (demo) {
@@ -1455,6 +1523,24 @@
             toast(err.message);
           }
         };
+      }
+      let scene = "day",
+        load = 65;
+      if (demo) {
+        let bar = $("#sandbox");
+        bar.hidden = false;
+        bar.innerHTML =
+          '<label>Simulate<select id="scene"><option value="day">Sunny</option><option value="shade">Cloud cover</option><option value="night">Night</option><option value="fault">Hot charger</option></select></label><label>DC load<input id="load" type="range" min="0" max="350" step="5" value="65"><output>65 W</output></label><a href="https://github.com/Dustpan95/Sunrail" target="_blank" rel="noopener">Build on GitHub ↗</a>';
+        function change() {
+          scene = $("#scene").value;
+          load = +$("#load").value;
+          $("#sandbox output").textContent = load + " W";
+          data = fixture(count());
+          update();
+          if (page === 3) extra();
+        }
+        $("#scene").onchange = change;
+        $("#load").oninput = change;
       }
       let mock = {
         name: "Solar station",
@@ -1477,25 +1563,36 @@
             10 * Math.sin(index / 7) +
             4 * Math.sin(index / 2) -
             88 * Math.pow(Math.max(0, Math.cos(index / 49)), 16),
-          w = pv * 0.967,
+          mode = scene === "night" ? 0 : scene === "fault" ? 2 : 3,
+          sun = mode === 3 ? (scene === "shade" ? 0.22 : 1) : 0,
+          input = pv * sun,
+          pvV =
+            mode === 0
+              ? 0
+              : mode === 2
+                ? 43.2
+                : scene === "shade"
+                  ? 31.17
+                  : 35.68,
+          w = input * 0.967,
           a = w / 13.42,
-          net = a - 4.82;
+          net = a - load / 13.36;
         return {
           v: {
             ok: true,
-            pv_v: 35.68,
-            pv_a: pv / 35.68,
-            pv_w: pv,
+            pv_v: pvV,
+            pv_a: pvV ? input / pvV : 0,
+            pv_w: input,
             out_v: 13.42,
             out_a: a,
             out_w: w,
-            stage: 3,
-            error: 0,
-            tracker: 2,
-            temp_c: 37.9,
-            off_mask: 0,
-            load_w: mock.bms ? 64.4 : null,
-            eff_pct: 96.7,
+            stage: mode,
+            error: mode === 2 ? 17 : 0,
+            tracker: mode === 3 ? 2 : 0,
+            temp_c: mode === 2 ? 89 : mode === 0 ? 18.5 : 37.9,
+            off_mask: mode === 0 ? 1 : mode === 2 ? 16 : 0,
+            load_w: mock.bms ? load : null,
+            eff_pct: input > 10 ? 96.7 : null,
             today_kwh: 1.34,
             peak_w: 294,
             yesterday_kwh: 1.58,
@@ -1555,7 +1652,7 @@
               let { wifiKey, admin, secret, clearSecret, clearWifi, ...rest } =
                 body;
               mock = rest;
-              data=fixture(count());
+              data = fixture(count());
               C = rest;
               return "Demo settings applied for this session.";
             }

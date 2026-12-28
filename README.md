@@ -1,5 +1,7 @@
 # Sunrail · Solar Battery System Telemetry
 
+[**Try the interactive dashboard**](https://dustpan95.github.io/Sunrail/) · [Build list and wiring](docs/Build.md) · [MQTT topics](docs/Telemetry.md)
+
 An ESP32 gateway for Victron SmartSolar VE.Direct HEX and JBD / Overkill Solar battery telemetry. One board reads two UARTs, serves its own dashboard and publishes directly to MQTT over Wi-Fi.
 
 **v0.1.0 · bench candidate** — Compiled for ESP32-WROOM. Tested with simulated protocol frames and browser fixtures. Hardware validation is still required. This is a standalone replacement for an existing sketch. Verify pin assignments and MQTT consumers before upgrading.
