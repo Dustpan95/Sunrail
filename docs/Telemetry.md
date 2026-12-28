@@ -1,0 +1,43 @@
+# Telemetry contract · v0.1.0
+
+Use a unique base topic per gateway. The default is `solar`. All data messages are non-retained QoS 0. The status marker is retained, with a QoS 1 Last Will. A successful local send does not prove that a subscriber received the message. Expire data at the consumer after at least three publish periods and check each payload's quality. Broker reconnect triggers another history pass. There is no persistent real-time queue.
+
+| Suffix below the base topic | Cadence | Contents |
+|---|---|---|
+| availability | On broker connect or unexpected disconnect | Plain text online or offline for the gateway |
+| victron/live | 1–300 seconds, default 5 | Live values, controller parameters, output and load estimates, quality |
+| bms/live | Same, when enabled | Pack and cells, net current positive for charging |
+| diagnostics | 30 seconds | Wi-Fi, broker, heap, uptime, product, last errors, VE and JBD counts |
+| victron/total | 30 seconds when cached | Lifetime and resettable counters, extrema and fault list |
+| victron/history/00 through victron/history/30 | On connect and every 15 minutes, staggered | Available cached day records, indexed by relative age |
+
+Example listener, using a client already configured for the broker:
+
+```sh
+mosquitto_sub -h BROKER -t 'solar/#' -v
+```
+
+## Reading the numbers
+
+- `ms` in live messages is a 32-bit uptime tick, not UTC. Use a receive timestamp in the historian. `ok` for the charger requires recent PV voltage and power plus output voltage and current. A charger with an active error can still report good data.
+- See [the field map](../include/Registers.h) for IDs, widths and scaling. Each register is read independently, so an entire JSON message is not a simultaneous physical sample. One fast cycle is nominally 980 ms, longer on timeouts. Fast values expire at 8 seconds, background values at 150 seconds and JBD data at 6 seconds. A failed response invalidates its field. Missing, null or expired values must not be recorded as zero.
+- `pv_a` is register 0xEDBD. When unavailable, `pv_a_est` can be calculated from PV watts divided by PV volts above 1 V. `out_w` is charger volts times output amps. `eff_pct` is the output-to-input ratio when input power is at least 10 W. Non-synchronous samples can temporarily exceed 100%.
+- `load_w` is BMS volts times (charger amps minus net battery amps) with current reports within 2.5 seconds. Assumes a single charging source, common DC bus and the BMS seeing every battery amp. Includes inverter input losses. Negative estimates are not clamped. Compare at steady state before using for energy accounting.
+- `stage` includes 0 idle, 2 fault, 3 bulk, 4 absorption and 5 float. `tracker` includes 0 off, 1 limited and 2 tracking. See [Victron's protocol](https://www.victronenergy.com/upload/documents/BlueSolar-HEX-protocol.pdf) for error and state definitions.
+- JBD data uses basic status (03) and cell list (04). Cell values are millivolts. `fets` bits 0 and 1 report charge and discharge enables. `protect` and `balance` are raw masks. Verify your BMS revision before relying on decoded labels.
+- History is cached in volatile memory. The controller sequence wraps at 365. Day 00 is today at the last successful read. Never use offset or sequence alone as a permanent date key. The daily record includes Wh, peak W, min/max battery V, maximum PV V and charge A, charge-stage minutes, and four error slots. Capture time and controller rollover matter when backfilling. Check history_age_s before using cached values. No per-second backfill is possible.
+
+## Local API
+
+All routes require the device login. The dashboard does not need an Internet connection. GET routes:
+
+| Path | Body |
+|---|---|
+| /api/live | Object with v (controller), b (pack) and d (diagnostics) |
+| /api/config | Station settings with password fields omitted |
+| /api/history | Total summary and populated daily rows |
+| /api/registers | Arrays of ID, field, value, flag and last reply age in ms |
+
+Register flags are −1 waiting, −2 no value or wrong width, −3 timeout, 0 accepted, 1 unknown ID, 2 unsupported, and 4 parameter error or empty day. Check value age as well. Positive flags on optional registers are expected on some versions.
+
+POST requests require the custom header `X-Sunrail: 1`. Use the dashboard to submit a complete configuration to /api/config (restart required) or request a fresh history pass via /api/rescan. Blank passwords keep the stored value unless the matching clear checkbox is selected. No endpoint accepts arbitrary serial commands.

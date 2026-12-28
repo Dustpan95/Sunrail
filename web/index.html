@@ -1,0 +1,1801 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#122333" />
+    <title>Sunrail · Solar telemetry</title>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      :root {
+        --nav: #112434;
+        --ink: #152b3c;
+        --mute: #607588;
+        --line: #dce4ea;
+        --gold: #e7910b;
+        --teal: #048773;
+        --blue: #2876ce;
+        --panel: white;
+        --bg: #f1f5f8;
+      }
+      body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--ink);
+        font:
+          14px/1.45 -apple-system,
+          BlinkMacSystemFont,
+          "Segoe UI",
+          Arial,
+          sans-serif;
+        font-variant-numeric: tabular-nums;
+      }
+      button,
+      input,
+      select {
+        font: inherit;
+        color: inherit;
+      }
+      button,
+      select {
+        cursor: pointer;
+      }
+      button,
+      input,
+      select,
+      .tag {
+        border-radius: 7px;
+        border: 1px solid var(--line);
+        background: var(--panel);
+        padding: 9px 14px;
+      }
+      button:hover {
+        filter: brightness(0.95);
+      }
+      button:focus-visible,
+      a:focus-visible {
+        outline: 3px solid #faaf2e;
+      }
+      aside {
+        background: var(--nav);
+        color: #bdd0dd;
+        position: fixed;
+        inset: 0 auto 0 0;
+        width: 209px;
+        display: flex;
+        flex-direction: column;
+        padding: 25px 15px;
+        z-index: 3;
+      }
+      .logo,
+      nav button,
+      .row,
+      .links,
+      .heading,
+      .flex {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+      }
+      .logo {
+        font-weight: 750;
+        color: white;
+        letter-spacing: -1.2px;
+        font-size: 26px;
+        margin: 0 9px 44px;
+      }
+      i {
+        display: inline-block;
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+        background: #8297a8;
+        vertical-align: middle;
+        margin-right: 7px;
+      }
+      i.ok {
+        background: #13b383;
+      }
+      i.bad {
+        background: #ed784d;
+      }
+      nav button {
+        background: transparent;
+        border: none;
+        padding: 13px 15px;
+        width: 100%;
+        margin: 4px 0;
+        text-align: left;
+        font-weight: 550;
+        gap: 14px;
+      }
+      nav button:hover {
+        background: #25394b;
+      }
+      nav .active {
+        background: #2a4152;
+        color: white;
+        box-shadow: inset 3px 0 #ffb42c;
+      }
+      nav .active svg {
+        color: #ffb42c;
+      }
+      aside small,
+      .eyebrow,
+      .cap {
+        font-size: 11px;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: 1.4px;
+        color: var(--mute);
+      }
+      aside small {
+        color: #89a1b3;
+        margin-left: 14px;
+      }
+      aside footer {
+        margin: auto 9px 0;
+        padding: 17px 0 0;
+        border-top: 1px solid #2a4050;
+        font-size: 12px;
+        line-height: 2.2;
+      }
+      main {
+        margin-left: 209px;
+        max-width: 1680px;
+        padding: 0 3.2vw 36px;
+      }
+      header,
+      .heading,
+      .row {
+        justify-content: space-between;
+      }
+      header {
+        display: flex;
+        align-items: center;
+        border-bottom: 1px solid var(--line);
+        height: 65px;
+        gap: 14px;
+      }
+      .links {
+        gap: 18px;
+        font-size: 12px;
+        color: var(--mute);
+      }
+      #station {
+        font-weight: 700;
+        font-size: 14px;
+        white-space: nowrap;
+        text-overflow: ellipsis;
+        overflow: hidden;
+      }
+      h1,
+      h2,
+      h3,
+      p {
+        margin: 0;
+      }
+      h1 {
+        font-size: 30px;
+        letter-spacing: -1.1px;
+        line-height: 1.2;
+      }
+      h2 {
+        font-size: 17px;
+        letter-spacing: -0.35px;
+      }
+      h3 {
+        font-size: 14px;
+      }
+      p,
+      .sub,
+      small {
+        color: var(--mute);
+      }
+      .sub {
+        font-size: 12px;
+      }
+      .heading {
+        margin: 26px 0 21px;
+      }
+      .heading p {
+        margin-top: 6px;
+        font-size: 13px;
+      }
+      .box {
+        background: var(--panel);
+        border: 1px solid var(--line);
+        border-radius: 13px;
+        padding: 21px;
+        min-width: 0;
+        box-shadow: 0 2px 3px #13334504;
+      }
+      .grid {
+        display: grid;
+        grid-template-columns: 1.85fr 1fr;
+        gap: 18px;
+        margin-top: 18px;
+      }
+      .stats {
+        display: grid;
+        grid-template-columns: repeat(4, 1fr);
+        margin-top: 18px;
+        padding: 19px 4px;
+      }
+      .stat {
+        padding: 0 20px;
+      }
+      .stat + .stat {
+        border-left: 1px solid var(--line);
+      }
+      .stat b {
+        display: block;
+        font-size: 24px;
+        letter-spacing: -0.8px;
+        margin-top: 5px;
+      }
+      .flow {
+        display: grid;
+        grid-template-columns: 1fr 0.65fr 1fr 0.65fr 1fr;
+        align-items: center;
+        padding: 10px 3% 4px;
+        text-align: center;
+      }
+      .machine {
+        min-width: 0;
+      }
+      .machine svg {
+        height: 97px;
+        width: 100%;
+        max-width: 145px;
+        display: block;
+        margin: auto;
+      }
+      .machine strong {
+        display: block;
+        font-size: 31px;
+        letter-spacing: -1px;
+        line-height: 1.2;
+        margin: 5px 0;
+      }
+      .machine .sub {
+        font-size: 13px;
+      }
+      em {
+        font-size: 0.6em;
+        font-weight: 500;
+        color: var(--mute);
+        font-style: normal;
+        letter-spacing: 0;
+      }
+      .wire {
+        transform: translateY(-44px);
+        color: var(--gold);
+        position: relative;
+      }
+      .wire span {
+        display: block;
+        white-space: nowrap;
+        font-size: 11px;
+        font-weight: 650;
+        margin-bottom: 7px;
+      }
+      .wire svg {
+        width: 100%;
+        display: block;
+      }
+      .run {
+        stroke-dasharray: 5 10;
+        animation: flow 1.4s linear infinite;
+      }
+      @keyframes flow {
+        to {
+          stroke-dashoffset: -30;
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .run {
+          animation: none;
+        }
+      }
+      .tag {
+        padding: 5px 10px;
+        font-size: 12px;
+        background: #e9f8f2;
+        color: #06785f;
+        border: 0;
+        font-weight: 600;
+      }
+      .warn {
+        background: #fff2d6;
+        color: #8e5209;
+      }
+      .notice {
+        padding: 14px;
+        border-radius: 8px;
+        margin-bottom: 14px;
+      }
+      .detail {
+        border-bottom: 1px solid var(--line);
+        padding: 11px 0;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+      }
+      .detail span {
+        color: var(--mute);
+      }
+      .detail:last-child {
+        border: none;
+      }
+      .legend {
+        display: flex;
+        gap: 16px;
+        flex-wrap: wrap;
+        font-size: 12px;
+        color: var(--mute);
+        margin: 15px 0;
+      }
+      .legend i {
+        border-radius: 2px;
+        width: 15px;
+        height: 3px;
+      }
+      .chart {
+        display: block;
+        width: 100%;
+        height: 201px;
+        touch-action: pan-y;
+      }
+      .cell {
+        margin-top: 16px;
+        display: grid;
+        grid-template-columns: 48px 1fr 67px;
+        align-items: center;
+        gap: 10px;
+        font-size: 13px;
+      }
+      .bar {
+        height: 9px;
+        background: #eaf0f3;
+        border-radius: 4px;
+        overflow: hidden;
+      }
+      .bar div {
+        background: var(--teal);
+        border-radius: 4px;
+        height: 100%;
+      }
+      .cell b {
+        text-align: right;
+      }
+      select {
+        padding: 6px 9px;
+        font-size: 13px;
+      }
+      .scroll {
+        overflow: auto;
+        margin-top: 14px;
+      }
+      table {
+        border-collapse: collapse;
+        width: 100%;
+        text-align: left;
+        white-space: nowrap;
+        font-size: 13px;
+      }
+      td,
+      th {
+        padding: 12px 11px;
+        border-bottom: 1px solid var(--line);
+      }
+      th {
+        font-size: 12px;
+        color: var(--mute);
+        background: var(--bg);
+      }
+      tbody tr:hover {
+        background: #f2f8fa;
+      }
+      fieldset {
+        border: 0;
+        margin: 0;
+        padding: 0;
+      }
+      label {
+        display: grid;
+        gap: 6px;
+        font-weight: 600;
+        font-size: 13px;
+      }
+      .inputs {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 14px 20px;
+        margin: 18px 0;
+      }
+      input {
+        width: 100%;
+        min-width: 0;
+        font-weight: 400;
+      }
+      input[type="checkbox"] {
+        width: 17px;
+        height: 17px;
+        accent-color: var(--teal);
+      }
+      .primary {
+        background: var(--nav);
+        color: white;
+        border-color: transparent;
+        font-weight: 600;
+      }
+      .actions {
+        display: flex;
+        gap: 9px;
+        align-items: center;
+        flex-wrap: wrap;
+        margin: 18px 0;
+      }
+      code {
+        font-size: 12px;
+      }
+      .mt {
+        margin-top: 18px;
+      }
+      .muted {
+        color: var(--mute);
+      }
+      .val {
+        font-weight: 650;
+      }
+      #toast {
+        position: fixed;
+        bottom: 22px;
+        right: 22px;
+        max-width: 85vw;
+        padding: 15px;
+        background: #183947;
+        color: white;
+        border-radius: 10px;
+        z-index: 5;
+      }
+      #toast:empty {
+        display: none;
+      }
+      #tip {
+        position: fixed;
+        pointer-events: none;
+        background: var(--nav);
+        color: white;
+        font-size: 12px;
+        padding: 9px;
+        border-radius: 7px;
+        z-index: 6;
+      }
+      #tip:empty {
+        display: none;
+      }
+      .flat {
+        padding: 7px 12px;
+        font-size: 13px;
+        font-weight: 600;
+      }
+      .span {
+        grid-column: 1/-1;
+      }
+      [hidden] {
+        display: none !important;
+      }
+      @media (max-width: 1120px) {
+        main {
+          padding: 0 20px 35px;
+          margin-left: 180px;
+        }
+        aside {
+          width: 180px;
+        }
+        .flow {
+          padding: 10px 0 4px;
+        }
+        .grid {
+          grid-template-columns: 1.5fr 1fr;
+        }
+        .stat {
+          padding: 0 12px;
+        }
+        .stat b {
+          font-size: 21px;
+        }
+        .box {
+          padding: 17px;
+        }
+        .stats {
+          padding: 16px 2px;
+        }
+      }
+      @media (max-width: 940px) {
+        aside {
+          position: static;
+          width: 100%;
+          padding: 9px 14px;
+        }
+        .logo {
+          margin: 0 8px;
+          font-size: 22px;
+        }
+        aside small,
+        aside footer {
+          display: none;
+        }
+        nav {
+          display: flex;
+          justify-content: space-around;
+        }
+        nav button {
+          justify-content: center;
+          gap: 6px;
+          margin: 5px 0 0;
+          padding: 10px 6px;
+        }
+        nav .active {
+          box-shadow: inset 0 -2px #ffb42c;
+        }
+        main {
+          margin: 0;
+        }
+        header {
+          height: 50px;
+        }
+      }
+      @media (max-width: 740px) {
+        .grid {
+          grid-template-columns: 1fr;
+          gap: 12px;
+          margin-top: 12px;
+        }
+        .stats {
+          grid-template-columns: 1fr 1fr;
+          row-gap: 16px;
+          margin-top: 12px;
+        }
+        .stat:nth-child(3) {
+          border: 0;
+        }
+        .links {
+          gap: 9px;
+        }
+        .links span:first-child {
+          display: none;
+        }
+        nav button {
+          font-size: 11px;
+          flex-direction: column;
+        }
+        nav {
+          gap: 2px;
+        }
+        aside {
+          padding: 8px 6px;
+        }
+        .logo {
+          justify-content: center;
+        }
+        .heading {
+          margin: 17px 0;
+        }
+        .heading p {
+          font-size: 12px;
+        }
+        h1 {
+          font-size: 24px;
+        }
+        h2 {
+          font-size: 16px;
+        }
+        main {
+          padding: 0 12px 26px;
+        }
+        .box {
+          padding: 14px;
+        }
+        .flow {
+          grid-template-columns: 1fr 0.14fr 1fr 0.14fr 1fr;
+          padding: 14px 0 0;
+        }
+        .wire span {
+          display: none;
+        }
+        .wire {
+          transform: translateY(-40px);
+        }
+        .machine strong {
+          font-size: 21px;
+        }
+        .machine .sub {
+          font-size: 11px;
+        }
+        .machine svg {
+          height: 75px;
+        }
+        .cap {
+          font-size: 9px;
+          letter-spacing: 0.6px;
+        }
+        .stat b {
+          font-size: 22px;
+        }
+        .stats {
+          padding: 14px 0;
+        }
+        .stat {
+          font-size: 12px;
+        }
+        .inputs {
+          grid-template-columns: 1fr;
+        }
+        .heading .flat {
+          font-size: 12px;
+          padding: 8px;
+        }
+        .links {
+          font-size: 11px;
+        }
+        .row {
+          flex-wrap: wrap;
+        }
+        .sub {
+          font-size: 12px;
+        }
+        #station {
+          max-width: 40%;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <aside>
+      <div class="logo">
+        <svg
+          width="34"
+          height="34"
+          viewBox="0 0 36 36"
+          fill="none"
+          stroke="#ffb82e"
+          stroke-width="3.2"
+          stroke-linecap="round"
+        >
+          <path
+            d="M3 21h30M7 27h22M13 33h10M8 20a10 10 0 0 1 20 0M18 2v3M6 6l2 2M30 6l-2 2M2 14l2 1M34 14l-2 1"
+          /></svg
+        >Sunrail
+      </div>
+      <small>Workspace</small>
+      <nav></nav>
+      <footer id="side"></footer>
+    </aside>
+    <main>
+      <header>
+        <span id="station">Solar station</span>
+        <div class="links" id="links"></div>
+      </header>
+      <div class="heading">
+        <div>
+          <h1 id="title"></h1>
+          <p id="description"></p>
+        </div>
+        <button class="flat" id="export">↓ Export</button>
+      </div>
+      <div id="alert"></div>
+      <section id="view"></section>
+    </main>
+    <div id="toast" role="status"></div>
+    <div id="tip"></div>
+    <script>
+      const $ = (s) => document.querySelector(s),
+        demo = location.protocol === "file:" || false /* PREVIEW */,
+        view = $("#view");
+      const pages = [
+        "Overview",
+        "Battery",
+        "History",
+        "Diagnostics",
+        "Settings",
+      ];
+      const icons = [
+        "M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z",
+        "M2 6h17v12H2z M22 10v4 M6 12h3m4 0h3m-1.5-1.5v3",
+        "M3 5v6h6 M3 11a9 9 0 1 1 2 7 M12 7v6l4 2",
+        "M2 12h5l3-9 4 18 3-9h5",
+        "M4 6h16M4 12h16M4 18h16 M9 4v4M15 10v4M7 16v4",
+      ];
+      const descriptions = [
+        "Solar generation, charge output and storage",
+        "Pack health and individual cell readings",
+        "Daily records stored by the SmartSolar controller",
+        "Connection health and VE.Direct register responses",
+        "Device, serial connections and MQTT publishing",
+      ];
+      let page = 0,
+        H = { days: [], total: {} },
+        R = [],
+        C = {},
+        data = { d: { ve: {}, jbd: {} }, v: {}, b: {} },
+        samples = [],
+        range = 15,
+        filter = "",
+        offline = false,
+        toastTimer,
+        metric = "power",
+        units = "C",
+        busy = false;
+      const fmt = (v, n = 1) =>
+          typeof v === "number" && Number.isFinite(v) ? v.toFixed(n) : "—",
+        num = (v, u, n = 1) => fmt(v, n) + " <em>" + u + "</em>",
+        tag = (s, w = false) =>
+          '<span class="tag ' + (w ? "warn" : "") + '">' + s + "</span>",
+        dot = (v) =>
+          '<i class="' + (v === null ? "" : v ? "ok" : "bad") + '"></i>',
+        line = (s, v) =>
+          '<div class="detail"><span>' + s + "</span><b>" + v + "</b></div>",
+        stat = (s, v) =>
+          '<div class="stat"><span class="muted">' +
+          s +
+          "</span><b>" +
+          v +
+          "</b></div>",
+        esc = (s) =>
+          String(s ?? "").replace(
+            /[&<>"']/g,
+            (c) => "&#" + c.charCodeAt(0) + ";",
+          ),
+        hex = (v) =>
+          v ? "0x" + v.toString(16).toUpperCase().padStart(4, "0") : "—",
+        temp = (v) =>
+          fmt(v == null ? null : units === "F" ? v * 1.8 + 32 : v) +
+          " °" +
+          units;
+      function toast(t) {
+        $("#toast").textContent = t;
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => ($("#toast").textContent = ""), 6500);
+      }
+      const stages = {
+        0: "Idle",
+        2: "Fault",
+        3: "Bulk",
+        4: "Absorption",
+        5: "Float",
+        6: "Storage",
+        7: "Equalizing",
+        245: "Wake-up",
+        247: "Auto equalize",
+        250: "Blocked",
+        252: "External control",
+      };
+      const panel =
+        '<svg viewBox="0 0 150 105"><circle cx="99" cy="33" r="26" fill="#ffc04b"/><path d="M74 65v27m-26 1h52" stroke="#587285" stroke-width="6" /><path d="M12 75l5 7h110l15-53-4-6z" fill="#6f8899"/><g transform="matrix(1 0 -.30 1 32 20)"><rect width="106" height="55" rx="3" fill="#153652" stroke="#adc5d6" stroke-width="4"/>' +
+        Array.from(
+          { length: 18 },
+          (_, i) =>
+            '<rect x="' +
+            (3 + (i % 6) * 17) +
+            '" y="' +
+            (3 + Math.floor(i / 6) * 17) +
+            '" width="15" height="15" rx="2" fill="' +
+            (i % 6 < 3 ? "#31699b" : "#26537e") +
+            '"/>',
+        ).join("") +
+        "</g></svg>";
+      const charger =
+        '<svg viewBox="0 0 150 105"><path d="M55 80v18m14-14v14m14-14v14m14-14v14" stroke="#384957" stroke-width="5"/><rect x="35" y="12" width="83" height="78" rx="6" fill="#11487f"/><rect x="31" y="9" width="82" height="77" rx="6" fill="#267ac4"/><path d="M31 36h82" stroke="#fcac31" stroke-width="4"/><rect x="40" y="49" width="64" height="23" rx="2" fill="#135690"/><text x="42" y="27" font-size="10" font-weight="bold" fill="white">MPPT</text><g fill="#b8d8ee"><circle cx="47" cy="60" r="3"/><circle cx="58" cy="60" r="3"/><circle cx="69" cy="60" r="3"/></g><path d="M42 79h60" stroke="#104470" stroke-width="5"/></svg>';
+      function battery(soc) {
+        return (
+          '<svg viewBox="0 0 150 105"><path d="M46 27V14h15v13" fill="#cc5744"/><path d="M94 27V14h15v13" fill="#506574"/><rect x="23" y="27" width="107" height="64" rx="7" fill="#152e3d"/><rect x="19" y="25" width="106" height="63" rx="6" fill="#304c5c"/><rect x="17" y="22" width="111" height="12" rx="3" fill="#193648"/><path d="M36 45h10m-5-5v10m52-5h10" stroke="white" stroke-width="2"/>' +
+          Array.from(
+            { length: 10 },
+            (_, i) =>
+              '<rect x="' +
+              (33 + i * 8) +
+              '" y="56" width="6" height="19" rx="1.5" fill="' +
+              (soc > i * 10 ? "#4ed2a5" : "#617987") +
+              '"/>',
+          ).join("") +
+          "</svg>"
+        );
+      }
+      function wire(label, on, green = false, reverse = false) {
+        return (
+          '<div class="wire" style="color:' +
+          (on ? (green ? "var(--teal)" : "var(--gold)") : "#8598a5") +
+          '"><span>' +
+          label +
+          '</span><svg viewBox="0 0 100 10" style="transform:scaleX(' +
+          (reverse ? -1 : 1) +
+          ')"><path d="M0 5h94" stroke="currentColor" opacity=".25" stroke-width="2"/>' +
+          (on
+            ? '<path d="M0 5h94" class="run" stroke="currentColor" stroke-width="2.5"/><path d="M92 1l8 4-8 4" fill="currentColor"/>'
+            : "") +
+          "</svg></div>"
+        );
+      }
+      function device(svg, name, val, detail) {
+        return (
+          '<div class="machine">' +
+          svg +
+          '<div class="cap">' +
+          name +
+          "</div><strong>" +
+          val +
+          '</strong><div class="sub">' +
+          detail +
+          "</div></div>"
+        );
+      }
+      function cellBox(b) {
+        let a = b.cells_mv || [],
+          max = Math.max(...a),
+          min = Math.min(...a);
+        return (
+          '<div class="box"><div class="row"><h2>Cell voltages</h2>' +
+          (a.length ? tag(max - min + " mV spread") : tag("No data", true)) +
+          "</div>" +
+          a
+            .map(
+              (v, i) =>
+                '<div class="cell">Cell ' +
+                (i + 1) +
+                '<div class="bar"><div style="width:' +
+                Math.min(100, v / 40) +
+                '%"></div></div><b>' +
+                fmt(v / 1000, 3) +
+                " V</b></div>",
+            )
+            .join("") +
+          '<p class="sub mt">' +
+          (a.length
+            ? "0–4 V display scale  ·  " + a.length + " cells in series"
+            : "Waiting for a valid JBD cell frame.") +
+          "</p></div>"
+        );
+      }
+      function chart() {
+        const el = $("canvas");
+        if (!el) return;
+        let w = el.clientWidth,
+          h = el.clientHeight,
+          ctx = el.getContext("2d"),
+          end = Date.now(),
+          span = range * 60000,
+          a = samples.filter((r) => r.t > end - span);
+        let modes = {
+            power: ["pv", "out", "W"],
+            voltage: ["pvV", "outV", "V"],
+            current: ["outA", "net", "A"],
+          },
+          [k, l, u] = modes[metric],
+          vals = a.flatMap((r) => [r[k], r[l]]).filter(Number.isFinite);
+        let hi = Math.max(1, ...vals),
+          lo = Math.min(0, ...vals),
+          step = Math.pow(10, Math.floor(Math.log10(hi - lo))) / 2;
+        hi = Math.ceil((hi * 1.08) / step) * step;
+        lo = Math.floor(lo / step) * step;
+        const x = (t) => 39 + ((t - end + span) / span) * (w - 56),
+          y = (v) => 12 + ((hi - v) / (hi - lo)) * (h - 39);
+        el.width = w * 2;
+        el.height = h * 2;
+        ctx.scale(2, 2);
+        ctx.font = "11px Arial";
+        ctx.fillStyle = "#657888";
+        for (let i = 0; i <= 4; i++) {
+          let v = lo + ((hi - lo) * i) / 4;
+          ctx.fillText(String(+v.toFixed(1)), 1, y(v) + 4);
+          ctx.strokeStyle = "#e5ebef";
+          ctx.beginPath();
+          ctx.moveTo(36, y(v));
+          ctx.lineTo(w - 13, y(v));
+          ctx.stroke();
+        }
+        for (let i = 0; i <= 4; i++) {
+          let t = end - span + (i * span) / 4;
+          ctx.fillText(
+            i === 4 ? "Now" : new Date(t).toTimeString().slice(0, 5),
+            x(t) - 13,
+            h - 4,
+          );
+        }
+        for (let [key, color] of [
+          [k, "#ea9c15"],
+          [l, "#217bd2"],
+        ]) {
+          let prev = null;
+          ctx.strokeStyle = color;
+          ctx.lineWidth = 2;
+          ctx.lineJoin = "round";
+          ctx.beginPath();
+          for (let r of a) {
+            if (!Number.isFinite(r[key])) {
+              prev = null;
+              continue;
+            }
+            if (!prev || r.t - prev.t > 8000) ctx.moveTo(x(r.t), y(r[key]));
+            else ctx.lineTo(x(r.t), y(r[key]));
+            prev = r;
+          }
+          ctx.stroke();
+          if (prev) {
+            ctx.fillStyle = color;
+            ctx.beginPath();
+            ctx.arc(x(prev.t), y(prev[key]), 3.5, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+        if (!vals.length) {
+          ctx.fillStyle = "#607588";
+          ctx.fillText("Waiting for samples", w / 2 - 48, h / 2);
+        }
+        el.onpointermove = (e) => {
+          let tx = end - span + ((e.offsetX - 39) / (w - 56)) * span,
+            r = a.reduce(
+              (best, p) =>
+                !best || Math.abs(tx - p.t) < Math.abs(tx - best.t) ? p : best,
+              null,
+            );
+          if (!r) return;
+          let tip = $("#tip");
+          tip.textContent =
+            new Date(r.t).toLocaleTimeString() +
+            " · " +
+            fmt(r[k]) +
+            " / " +
+            fmt(r[l]) +
+            " " +
+            u;
+          tip.style.left = Math.min(innerWidth - 230, e.clientX + 8) + "px";
+          tip.style.top = e.clientY - 48 + "px";
+        };
+        el.onpointerleave = () => ($("#tip").textContent = "");
+      }
+      function dashboard(v, b, d) {
+        let sign =
+          b.a > 0
+            ? "Charging"
+            : b.a < 0
+              ? "Discharging"
+              : b.ok
+                ? "Idle"
+                : "No BMS";
+        let stage =
+          stages[v.stage] ?? (v.stage == null ? "No data" : "State " + v.stage);
+        let section =
+          '<div class="box"><div class="row"><h2>Power flow</h2>' +
+          tag(stage, !v.ok || Boolean(v.error)) +
+          '</div><div class="flow">' +
+          device(
+            panel,
+            "Solar array",
+            num(v.pv_w, "W"),
+            fmt(v.pv_v, 2) +
+              " V  ·  " +
+              (v.pv_a == null && v.pv_a_est != null ? "≈" : "") +
+              fmt(v.pv_a ?? v.pv_a_est) +
+              " A",
+          ) +
+          wire("PV input", v.pv_w > 0) +
+          device(
+            charger,
+            "SmartSolar",
+            num(v.out_w, "W"),
+            fmt(v.out_v, 2) + " V  ·  " + fmt(v.out_a) + " A",
+          ) +
+          wire(sign, !!b.a, true, b.a < 0) +
+          device(
+            battery(b.soc),
+            "Battery",
+            num(b.soc, "%", 0),
+            fmt(b.v, 2) + " V  ·  " + fmt(b.a, 2) + " A",
+          ) +
+          "</div></div>";
+        section +=
+          '<div class="box stats">' +
+          stat("Yield today", num(v.today_kwh, "kWh", 2)) +
+          stat("Peak today", num(v.peak_w, "W", 0)) +
+          stat("Est. DC load", num(v.load_w, "W")) +
+          stat(
+            "Controller temp.",
+            num(
+              v.temp_c == null
+                ? null
+                : units === "F"
+                  ? v.temp_c * 1.8 + 32
+                  : v.temp_c,
+              "°" + units,
+            ),
+          ) +
+          "</div>";
+        if (!$("#dynamic"))
+          view.innerHTML =
+            '<div id="dynamic"></div><div class="grid"><div class="box"><div class="row"><h2>Live trend</h2><div class="flex"><select aria-label="Measurement" id="metric"><option value="power">Power</option><option value="voltage">Voltage</option><option value="current">Current</option></select><select aria-label="Time window" id="range"><option value="5">5 min</option><option value="15">15 min</option><option value="60">1 hour</option></select></div></div><div class="legend"></div><canvas class="chart" aria-label="Live trend in this browser"></canvas></div><div id="cells"></div></div><div class="grid" id="lower"></div>';
+        $("#dynamic").innerHTML = section;
+        $("#cells").innerHTML = cellBox(b);
+        $("#range").value = range;
+        $("#metric").value = metric;
+        $("#metric").onchange = (e) => {
+          metric = e.target.value;
+          dashboard(v, b, d);
+        };
+        $("#range").onchange = (e) => {
+          range = +e.target.value;
+          chart();
+        };
+        let names = {
+          power: ["PV input · W", "DC output · W"],
+          voltage: ["PV · V", "Charger · V"],
+          current: ["Charger · A", "Battery net · A"],
+        }[metric];
+        $(".legend").innerHTML = names
+          .map(
+            (n, i) =>
+              '<span><i style="background:' +
+              (i ? "#217bd2" : "#ea9c15") +
+              '"></i>' +
+              n +
+              "</span>",
+          )
+          .join("");
+        $("#lower").innerHTML =
+          '<div class="box"><h2>Controller</h2>' +
+          line("Tracker", ["Off", "Limited", "Tracking"][v.tracker] ?? "—") +
+          line("Estimated efficiency", fmt(v.eff_pct) + " %") +
+          line("Charger error", v.error === 0 ? "None" : (v.error ?? "—")) +
+          line("Off reason", offReason(v.off_mask ?? v.legacy_off)) +
+          '</div><div class="box"><h2>Production</h2>' +
+          line("Yesterday", fmt(v.yesterday_kwh, 2) + " kWh") +
+          line("Peak yesterday", fmt(v.yesterday_peak_w, 0) + " W") +
+          line("Since reset", fmt(v.user_kwh, 2) + " kWh") +
+          line("Lifetime", fmt(v.system_kwh, 2) + " kWh") +
+          "</div>";
+        chart();
+      }
+      function offReason(v) {
+        if (v == null) return "—";
+        return (
+          [
+            "No PV input",
+            "Power switch",
+            "Software switch",
+            "Remote input",
+            "Internal",
+            "Pay-as-you-go",
+            "BMS shutdown",
+            "",
+            "",
+            "Cold battery",
+          ]
+            .filter((s, i) => s && v & (1 << i))
+            .join(", ") || (v ? hex(v) : "None")
+        );
+      }
+      function packView(b) {
+        let faults = [
+          "Cell overvoltage",
+          "Cell undervoltage",
+          "Pack overvoltage",
+          "Pack undervoltage",
+          "Charge overtemperature",
+          "Charge undertemperature",
+          "Discharge overtemperature",
+          "Discharge undertemperature",
+          "Charge overcurrent",
+          "Discharge overcurrent",
+          "Short circuit",
+          "Front-end fault",
+          "Software lock",
+        ].filter((s, i) => b.protect & (1 << i));
+        view.innerHTML =
+          '<div class="box stats">' +
+          stat("State of charge", num(b.soc, "%", 0)) +
+          stat("Voltage", num(b.v, "V", 2)) +
+          stat("Net current", num(b.a, "A", 2)) +
+          stat("Net power", num(b.v * b.a, "W")) +
+          '</div><div class="grid">' +
+          cellBox(b) +
+          '<div class="box"><h2>Pack status</h2>' +
+          line("Remaining", fmt(b.remaining_ah, 2) + " Ah") +
+          line("Full capacity", fmt(b.capacity_ah, 2) + " Ah") +
+          line("Cycles", b.cycles ?? "—") +
+          line("Charge MOSFET", !b.ok ? "—" : b.fets & 1 ? "On" : "Off") +
+          line("Discharge MOSFET", !b.ok ? "—" : b.fets & 2 ? "On" : "Off") +
+          '</div></div><div class="box mt"><h2>Protection & temperature</h2>' +
+          line(
+            "Active flags",
+            !b.ok
+              ? "—"
+              : faults.join(", ") || (b.protect ? hex(b.protect) : "None"),
+          ) +
+          line(
+            "Balance mask",
+            b.balance ? hex(b.balance) : b.ok ? "Idle" : "—",
+          ) +
+          (b.temps_c || [])
+            .map((v, i) => line("Probe " + (i + 1), temp(v)))
+            .join("") +
+          '<p class="sub mt">Positive net current indicates charging. Negative indicates discharge.</p></div>';
+      }
+      function table(head, rows) {
+        return (
+          '<div class="scroll"><table><thead><tr>' +
+          head.map((h) => "<th>" + h + "</th>").join("") +
+          "</tr></thead><tbody>" +
+          rows
+            .map(
+              (r) =>
+                "<tr>" + r.map((c) => "<td>" + c + "</td>").join("") + "</tr>",
+            )
+            .join("") +
+          "</tbody></table></div>"
+        );
+      }
+      function historyView() {
+        let t = H.total || {},
+          a = H.days;
+        view.innerHTML =
+          '<div class="box stats">' +
+          stat("Records", a.length) +
+          stat("Max PV voltage", num(t.max_pv_v, "V", 2)) +
+          stat("Min battery", num(t.min_v, "V", 2)) +
+          stat("Max battery", num(t.max_v, "V", 2)) +
+          '</div><div class="box mt"><div class="row"><h2>Daily harvest</h2><button id="scan" class="flat">Read history again</button></div><p class="mt">Controller days are relative to the latest scan. Charge times are in minutes.</p>' +
+          (a.length
+            ? table(
+                [
+                  "Day",
+                  "Yield",
+                  "Peak W",
+                  "PV max V",
+                  "Max A",
+                  "Batt min V",
+                  "Batt max V",
+                  "Bulk",
+                  "Absorb",
+                  "Float",
+                  "Errors",
+                  "Seq",
+                ],
+                a.map((r) => [
+                  r.offset === 0
+                    ? "Today"
+                    : r.offset === 1
+                      ? "Yesterday"
+                      : r.offset + " days ago",
+                  "<b>" + r.wh + " Wh</b>",
+                  r.peak_w,
+                  fmt(r.max_pv_v, 2),
+                  fmt(r.max_a),
+                  fmt(r.min_v, 2),
+                  fmt(r.max_v, 2),
+                  r.bulk,
+                  r.absorb,
+                  r.float,
+                  r.errors.filter(Boolean).join(", ") || "—",
+                  r.seq,
+                ]),
+              )
+            : '<p class="notice warn mt">No valid daily records yet. Allow a minute after connecting, then check Diagnostics.</p>') +
+          line("Last four fault codes", (t.errors || []).join(" · ") || "—") +
+          "</div>";
+        $("#scan").onclick = async () => {
+          try {
+            toast(await api("rescan", {}));
+          } catch (e) {
+            toast(e.message);
+          }
+        };
+      }
+      const issues = {
+        2: "High battery voltage",
+        14: "Battery too cold",
+        17: "Charger overheating",
+        18: "Output overcurrent",
+        20: "Bulk time limit",
+        21: "Current sensor",
+        26: "Hot terminals",
+        27: "Output short circuit",
+        29: "Overcharge protection",
+        33: "PV overvoltage",
+        34: "PV overcurrent",
+        38: "High battery voltage shutdown",
+        67: "BMS link lost",
+        68: "Network configuration",
+        116: "Calibration data lost",
+        117: "Firmware mismatch",
+        119: "Invalid controller settings",
+      };
+      function troubleshooting(v, b, d) {
+        if (!$("#health"))
+          view.innerHTML =
+            '<div id="health"></div><div class="box mt"><div class="row"><h2>VE.Direct registers</h2><input id="filter" aria-label="Filter registers" placeholder="Filter by ID or name" style="max-width:230px"></div><div id="registers"></div></div>';
+        let link = (name, m) =>
+          '<div class="box"><h2>' +
+          name +
+          "</h2>" +
+          line("Valid frames", m.frames ?? 0) +
+          line("Invalid frames", m.bad ?? 0) +
+          line("Timeouts", m.timeouts ?? 0) +
+          line("Last response", fmt(m.age_ms, 0) + " ms ago") +
+          "</div>";
+        let checks = [];
+        if (!v.ok)
+          checks.push(
+            "VE.Direct is missing required readings. Verify 19200 8N1, RX/TX direction, both isolator supplies and normal serial mode in VictronConnect.",
+          );
+        if (v.error)
+          checks.push(
+            "Charger fault " +
+              v.error +
+              " · " +
+              (issues[v.error] || "See the SmartSolar error table") +
+              ". Check VictronConnect before servicing.",
+          );
+        if (d.bms_enabled && !b.ok)
+          checks.push(
+            "No current JBD status. Verify 9600 8N1, connector pinout, BMS wake state and 3.3 V compatibility.",
+          );
+        if (b.protect)
+          checks.push(
+            "Battery protection active. Review Battery for individual flags.",
+          );
+        if (d.enabled && !d.mqtt)
+          checks.push(
+            "MQTT code " +
+              d.broker_code +
+              " · " +
+              ({
+                4: "Check login",
+                5: "Check publish permissions",
+                [-9]: "Check available heap",
+              }[d.broker_code] || "Check Wi-Fi, broker address and port") +
+              ".",
+          );
+        if (!d.wifi)
+          checks.push(
+            "Wi-Fi disconnected. Verify the 2.4 GHz SSID and passphrase in Settings.",
+          );
+        $("#health").innerHTML =
+          '<div class="box"><h2>System checks</h2>' +
+          (checks.length
+            ? checks
+                .map((t) => '<div class="notice warn mt">' + t + "</div>")
+                .join("")
+            : '<p class="mt">' +
+              dot(true) +
+              "All enabled connections are responding.</p>") +
+          '</div><div class="grid">' +
+          link("VE.Direct · UART2", d.ve) +
+          link("JBD · UART1", d.jbd) +
+          '</div><div class="grid"><div class="box"><h2>Gateway</h2>' +
+          line("IP address", esc(d.ip)) +
+          line("Wi-Fi signal", fmt(d.rssi, 0) + " dBm") +
+          line("Uptime", fmt(d.uptime / 3600, 2) + " h") +
+          line("Free heap", fmt(d.free / 1024, 1) + " KiB") +
+          line("MQTT sends / drops", (d.sent ?? 0) + " / " + (d.drops ?? 0)) +
+          '</div><div class="box"><h2>SmartSolar</h2>' +
+          line("Product", hex(d.pid)) +
+          line(
+            "Firmware",
+            d.fw
+              ? (d.fw >> 8) + "." + (d.fw & 255).toString(16).padStart(2, "0")
+              : "—",
+          ) +
+          line("Flagged replies", d.rejected ?? 0) +
+          line("Last flagged ID", hex(d.last_reject)) +
+          line("History age", fmt(d.history_age_s, 0) + " s") +
+          "</div></div>";
+        $("#filter").oninput = (e) => {
+          filter = e.target.value.toLowerCase();
+          regTable();
+        };
+        regTable();
+      }
+      function regTable() {
+        if (!$("#registers")) return;
+        $("#registers").innerHTML = table(
+          ["Register", "Field", "Value", "Status", "Age (ms)"],
+          R.filter((r) =>
+            (hex(r[0]) + " " + r[1]).toLowerCase().includes(filter),
+          ).map(([id, k, v, f, age]) => [
+            "<code>" + hex(id) + "</code>",
+            esc(k),
+            v == null ? "—" : +v.toFixed(4),
+            {
+              "-1": "Waiting",
+              "-2": "No value",
+              "-3": "Timeout",
+              0: v == null ? "Stale" : "OK",
+              1: "Unknown ID",
+              2: "Unsupported",
+              4: "No record / range",
+            }[f] || "Flag " + f,
+            age ?? "—",
+          ]),
+        );
+      }
+      const pins = [13, 14, 16, 17, 18, 19, 21, 22, 23, 25, 26, 27, 32, 33];
+      function settings() {
+        function field(label, key, max = 64, type = "text", min = 1) {
+          let value = esc(C[key]),
+            input =
+              type === "pin"
+                ? '<select name="' +
+                  key +
+                  '">' +
+                  pins
+                    .map(
+                      (p) =>
+                        "<option " +
+                        (p == C[key] ? "selected" : "") +
+                        ">" +
+                        p +
+                        "</option>",
+                    )
+                    .join("") +
+                  "</select>"
+                : type === "checkbox"
+                  ? '<input type="checkbox" name="' +
+                    key +
+                    '" ' +
+                    (C[key] ? "checked" : "") +
+                    ">"
+                  : '<input autocomplete="' +
+                    (type === "password" ? "new-password" : "off") +
+                    '" type="' +
+                    type +
+                    '" name="' +
+                    key +
+                    '" ' +
+                    (type === "number"
+                      ? 'required min="' + min + '" max="' + max + '"'
+                      : 'maxlength="' + max + '"') +
+                    ' value="' +
+                    value +
+                    '" ' +
+                    (type === "password"
+                      ? 'placeholder="Leave blank to keep"'
+                      : "") +
+                    ">";
+          return (
+            '<label class="' +
+            (type === "checkbox" ? "flex" : "") +
+            '">' +
+            label +
+            input +
+            "</label>"
+          );
+        }
+        view.innerHTML =
+          '<form><div class="box"><h2>Station & access</h2><div class="inputs">' +
+          field("Station name", "name", 32) +
+          field(
+            "New admin password · 12+ characters",
+            "admin",
+            64,
+            "password",
+          ) +
+          field("Wi-Fi SSID · 2.4 GHz", "ssid", 32) +
+          field("Wi-Fi password", "wifiKey", 63, "password") +
+          field("Clear stored Wi-Fi password", "clearWifi", 0, "checkbox") +
+          '<label>Display temperature on this browser<select id="units"><option value="C">Celsius</option><option value="F">Fahrenheit</option></select></label></div><p>Use a trusted private network. This build uses HTTP and plain MQTT. Changing a password does not require entering the old value here.</p></div><div class="box mt"><h2>MQTT broker</h2><div class="inputs">' +
+          field("Host or IPv4 · blank disables", "host", 80) +
+          field("Port", "port", 65535, "number") +
+          field("Username", "user", 64) +
+          field("Broker password", "secret", 96, "password") +
+          field("Base topic", "topic", 80) +
+          field("Publish interval · seconds", "period", 300, "number") +
+          field("Clear stored broker password", "clearSecret", 0, "checkbox") +
+          '</div><p>Publishes to <code id="sample"></code> and sibling topics. The broker has no control channel.</p></div><div class="box mt"><h2>Serial connections</h2><p class="mt">Select four distinct ESP32 GPIOs. Match the wiring before saving. The controller and BMS settings are read-only.</p><div class="inputs">' +
+          field("VE.Direct RX · 19200", "vrx", 0, "pin") +
+          field("VE.Direct TX", "vtx", 0, "pin") +
+          field("JBD RX · 9600", "brx", 0, "pin") +
+          field("JBD TX", "btx", 0, "pin") +
+          field("Enable BMS polling", "bms", 0, "checkbox") +
+          '</div></div><div class="actions"><button class="primary" type="submit">' +
+          (demo ? "Apply to demo" : "Save and restart") +
+          '</button><button type="button" id="cancel">Discard changes</button></div></form>';
+        let f = $("form");
+        $("#units").value = units;
+        $("#cancel").onclick = settings;
+        function sample() {
+          $("#sample").textContent = f.elements.topic.value + "/victron/live";
+        }
+        sample();
+        f.elements.topic.oninput = sample;
+        f.onsubmit = async (e) => {
+          e.preventDefault();
+          let a = Object.fromEntries(new FormData(f));
+          for (let k of ["port", "period", "vrx", "vtx", "brx", "btx"])
+            a[k] = +a[k];
+          for (let k of ["bms", "clearSecret", "clearWifi"])
+            a[k] = f.elements[k].checked;
+          if (new Set([a.vrx, a.vtx, a.brx, a.btx]).size !== 4)
+            return toast("Choose four unique GPIOs.");
+          if (
+            !a.name.trim() ||
+            !a.topic ||
+            /[+# ]|^\/|\/$/.test(a.topic) ||
+            /[: /]/.test(a.host)
+          )
+            return toast("Check station name, host and topic.");
+          if (
+            (a.admin && a.admin.length < 12) ||
+            (a.wifiKey && a.wifiKey.length < 8)
+          )
+            return toast("Admin needs 12 characters and Wi-Fi needs 8.");
+          if (
+            !demo &&
+            !confirm(
+              "Save settings and restart the gateway? The IP address may change.",
+            )
+          )
+            return;
+          try {
+            let result = await api("config", a);
+            units = $("#units").value;
+            try {
+              localStorage.setItem("temp", units);
+            } catch {}
+            toast(result);
+            if (demo) {
+              settings();
+              update();
+            } else setTimeout(() => location.reload(), 6500);
+          } catch (err) {
+            toast(err.message);
+          }
+        };
+      }
+      let mock = {
+        name: "Solar station",
+        ssid: "",
+        host: "",
+        user: "",
+        topic: "solar",
+        port: 1883,
+        period: 5,
+        vrx: 16,
+        vtx: 17,
+        brx: 26,
+        btx: 27,
+        bms: true,
+      };
+      function fixture(index) {
+        let pv =
+            245 +
+            23 * Math.sin(index / 31) +
+            10 * Math.sin(index / 7) +
+            4 * Math.sin(index / 2) -
+            88 * Math.pow(Math.max(0, Math.cos(index / 49)), 16),
+          w = pv * 0.967,
+          a = w / 13.42,
+          net = a - 4.82;
+        return {
+          v: {
+            ok: true,
+            pv_v: 35.68,
+            pv_a: pv / 35.68,
+            pv_w: pv,
+            out_v: 13.42,
+            out_a: a,
+            out_w: w,
+            stage: 3,
+            error: 0,
+            tracker: 2,
+            temp_c: 37.9,
+            off_mask: 0,
+            load_w: mock.bms ? 64.4 : null,
+            eff_pct: 96.7,
+            today_kwh: 1.34,
+            peak_w: 294,
+            yesterday_kwh: 1.58,
+            yesterday_peak_w: 299,
+            system_kwh: 786.29,
+            user_kwh: 321.4,
+            absorb_v: 14,
+            float_v: 13.4,
+            limit_a: 30,
+          },
+          b: mock.bms
+            ? {
+                ok: true,
+                v: 13.36,
+                a: net,
+                soc: 78,
+                remaining_ah: 112.32,
+                capacity_ah: 144,
+                cycles: 178,
+                protect: 0,
+                balance: 0,
+                fets: 3,
+                temps_c: [23.2, 24.6],
+                cells_mv: [3339, 3342, 3338, 3341],
+              }
+            : { ok: false },
+          d: {
+            name: mock.name,
+            node: "sunrail-demo",
+            ip: "192.0.2.50",
+            wifi: true,
+            rssi: -57,
+            mqtt: true,
+            enabled: true,
+            broker_code: 0,
+            sent: index + 6820,
+            drops: 0,
+            uptime: 62012,
+            free: 143012,
+            bms_enabled: mock.bms,
+            ve: { frames: 60631 + index, bad: 0, timeouts: 0, age_ms: 54 },
+            jbd: { frames: 9876, bad: 0, timeouts: 0, age_ms: 312 },
+            rejected: 2,
+            last_reject: 517,
+            fw: 372,
+            pid: 41046,
+            history_age_s: 12,
+          },
+        };
+      }
+      let start = Date.now(),
+        count = () => 1800 + Math.floor((Date.now() - start) / 2000);
+      async function api(path, body) {
+        if (demo) {
+          if (body) {
+            if (path === "config") {
+              let { wifiKey, admin, secret, clearSecret, clearWifi, ...rest } =
+                body;
+              mock = rest;
+              data=fixture(count());
+              C = rest;
+              return "Demo settings applied for this session.";
+            }
+            return "Simulated scan complete.";
+          }
+          if (path === "config") return mock;
+          if (path === "live") return fixture(count());
+          if (path === "registers")
+            return [
+              0xedbb, 0xedbd, 0xedbc, 0xedd5, 0xedd7, 0x0201, 0xedda, 0xedb3,
+              0xeddb, 0x0207, 0xedd3, 0xedd2, 0xedd1, 0xedd0, 0xeddd, 0xeddc,
+              0xedf7, 0xedf6, 0xedf0,
+            ].map((id, i) => {
+              let k = [
+                "pv_v",
+                "pv_a",
+                "pv_w",
+                "out_v",
+                "out_a",
+                "stage",
+                "error",
+                "tracker",
+                "temp_c",
+                "off_mask",
+                "today_kwh",
+                "peak_w",
+                "yesterday_kwh",
+                "yesterday_peak_w",
+                "system_kwh",
+                "user_kwh",
+                "absorb_v",
+                "float_v",
+                "limit_a",
+              ][i];
+              return [id, k, fixture(count()).v[k], 0, 60 + i * 70];
+            });
+          if (path === "history")
+            return {
+              total: {
+                max_pv_v: 47.82,
+                min_v: 11.97,
+                max_v: 14.08,
+                errors: [0, 0, 0, 0],
+              },
+              days: Array.from({ length: 31 }, (_, i) => ({
+                offset: i,
+                seq: 164 - i,
+                wh:
+                  i === 0
+                    ? 1340
+                    : i === 1
+                      ? 1580
+                      : 900 + Math.round(65 * Math.abs(Math.sin(i))) * 10,
+                peak_w: i === 0 ? 294 : 299,
+                max_pv_v: 44.81,
+                min_v: 12.68,
+                max_v: i ? 13.98 : 13.42,
+                max_a: 22,
+                bulk: 158 + i,
+                absorb: i ? 30 : 0,
+                float: i ? 47 : 0,
+                errors: [0, 0, 0, 0],
+              })),
+            };
+        }
+        let res = await fetch("/api/" + path, {
+          method: body ? "POST" : "GET",
+          headers: body
+            ? { "Content-Type": "application/json", "X-Sunrail": "1" }
+            : {},
+          body: body ? JSON.stringify(body) : undefined,
+          signal: AbortSignal.timeout(5500),
+        });
+        if (!res.ok) throw Error((await res.text()) || "Connection failed");
+        return body ? res.text() : res.json();
+      }
+      function point(t, { v, b }) {
+        return {
+          t,
+          pv: v.pv_w,
+          out: v.out_w,
+          pvV: v.pv_v,
+          outV: v.out_v,
+          outA: v.out_a,
+          net: b.a,
+        };
+      }
+      function update() {
+        const { v, b, d } = data;
+        $("#station").textContent = d.name || "Solar station";
+        $("#links").innerHTML =
+          (demo ? tag("Demo data", true) : "") +
+          "<span>" +
+          dot(!offline && v.ok) +
+          "VE.Direct</span><span>" +
+          dot(!offline && d.wifi) +
+          "Wi-Fi</span><span>" +
+          dot(d.enabled ? !offline && d.mqtt : null) +
+          "MQTT</span>";
+        $("#side").innerHTML =
+          "<b>" +
+          esc(d.node || "Sunrail") +
+          "</b><br>ESP32-WROOM · v0.1.0<br>" +
+          dot(!offline && v.ok) +
+          (demo
+            ? "Simulation"
+            : offline
+              ? "Disconnected"
+              : v.ok
+                ? "Receiving data"
+                : "Waiting for MPPT");
+        let msg = offline
+          ? "Gateway unreachable. Live values are hidden."
+          : d.ap
+            ? "Setup network active. Configure Wi-Fi in Settings."
+            : !v.ok
+              ? "Waiting for VE.Direct data. Open Diagnostics to check the serial link."
+              : v.error
+                ? "Charger fault " +
+                  v.error +
+                  " · " +
+                  (issues[v.error] || "Check Diagnostics")
+                : b.protect
+                  ? "BMS protection active. Review the Battery tab."
+                  : "";
+        $("#alert").innerHTML = msg
+          ? '<div class="notice warn">' + msg + "</div>"
+          : "";
+        if (page === 0) dashboard(v, b, d);
+        if (page === 1) packView(b);
+        if (page === 3) troubleshooting(v, b, d);
+      }
+      async function tick() {
+        if (busy) return;
+        busy = true;
+        try {
+          data = await api("live");
+          offline = false;
+        } catch {
+          offline = true;
+          data = { v: {}, b: {}, d: { ...data.d, wifi: false, mqtt: false } };
+        }
+        samples.push(point(Date.now(), data));
+        samples = samples.filter((r) => r.t > Date.now() - 3600000);
+        busy = false;
+        update();
+      }
+      async function extra() {
+        let n = page;
+        try {
+          if (n === 2) {
+            H = await api("history");
+            if (page === n) historyView();
+          }
+          if (n === 3) {
+            R = await api("registers");
+            if (page === n) regTable();
+          }
+          if (n === 4 && !$("form")) {
+            C = await api("config");
+            if (page === n && !$("form")) settings();
+          }
+        } catch (e) {
+          toast("Could not load " + pages[n] + ". Check the connection.");
+        }
+      }
+      function go(n) {
+        page = n;
+        filter = "";
+        $("#tip").textContent = "";
+        view.innerHTML = "";
+        $("#title").textContent = pages[n];
+        $("#description").textContent = descriptions[n];
+        $("nav").innerHTML = pages
+          .map(
+            (s, i) =>
+              '<button class="' +
+              (page === i ? "active" : "") +
+              '" onclick="go(' +
+              i +
+              ')"><svg width="19" height="19" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.7" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="' +
+              icons[i] +
+              '"/></svg>' +
+              s +
+              "</button>",
+          )
+          .join("");
+        $("#export").hidden = page === 4;
+        $("#export").textContent = page === 2 ? "↓ CSV" : "↓ JSON";
+        window.scrollTo(0, 0);
+        update();
+        extra();
+      }
+      $("#export").onclick = () => {
+        let csv = page === 2;
+        if (csv && !H.days.length) return toast("No records to export.");
+        let t = csv
+          ? [
+              Object.keys(H.days[0]).join(","),
+              ...H.days.map((r) =>
+                Object.values(r)
+                  .map((v) => (Array.isArray(v) ? v.join("|") : v))
+                  .join(","),
+              ),
+            ].join("\n")
+          : JSON.stringify(
+              {
+                demo,
+                captured: new Date().toISOString(),
+                ...data,
+                registers: page === 3 ? R : undefined,
+              },
+              null,
+              2,
+            );
+        let a = document.createElement("a");
+        a.download =
+          "sunrail-" +
+          (demo ? "demo-" : "") +
+          pages[page] +
+          (csv ? ".csv" : ".json");
+        a.href = URL.createObjectURL(
+          new Blob([t], { type: csv ? "text/csv" : "application/json" }),
+        );
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(a.href), 3000);
+      };
+      try {
+        units = localStorage.getItem("temp") || "C";
+      } catch {}
+      if (demo)
+        for (let i = 0; i < 1800; i++)
+          samples.push(point(start - 2000 * (1800 - i), fixture(i)));
+      go(0);
+      tick();
+      setInterval(tick, 2000);
+      setInterval(() => {
+        if (page === 2 || page === 3) extra();
+      }, 8000);
+      window.onresize = chart;
+    </script>
+  </body>
+</html>

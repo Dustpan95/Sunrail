@@ -1,0 +1,10 @@
+.pio/
+.vscode/
+__pycache__/
+.env*
+*.pem
+*.key
+*.bin
+secrets.*
+.DS_Store
+include/Dashboard.h

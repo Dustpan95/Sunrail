@@ -1,0 +1,280 @@
+#pragma once
+#include <Arduino.h>
+#include <ArduinoJson.h>
+#include "Registers.h"
+using namespace wire;
+struct Sample {
+  double value = 0;
+  uint32_t at = 0;
+  int flag = -1; // -1 waiting, -2 no value, -3 timeout, positive = VE flags
+};
+struct Link {
+  uint32_t frames = 0, bad = 0, timeouts = 0, last = 0;
+  void good() {
+    last = millis();
+    frames++;
+  }
+  void report(JsonObject o) {
+    o["frames"] = frames;
+    o["bad"] = bad;
+    o["timeouts"] = timeouts;
+    if (last)
+      o["age_ms"] = millis() - last;
+  }
+};
+struct Acquisition {
+  Link ve, jbd;
+  Hex decoder;
+  Jbd parser;
+  Pack pack;
+  Day days[31];
+  Sample samples[NR];
+  uint32_t cellsAt = 0, bmsSent = 0, sent = 0, blocked = 0, historyAt = 0,
+           lastRefresh = 0, lastBasic = 0;
+  uint8_t bCmd = 0;
+  uint16_t waiting = 0, product = 0, firmware = 0;
+  int slot = 0, slow = FAST, historyIndex = 0, info = 0;
+  uint32_t rejected = 0;
+  uint16_t lastReject = 0;
+  uint8_t total[34] = {};
+  int totalLen = 0;
+
+  bool fresh(int j) const {
+    const auto &s = samples[j];
+    return !s.flag && s.at && millis() - s.at < (j < FAST ? 8000u : 150000u);
+  }
+  bool bmsOK() const { return lastBasic && millis() - lastBasic < 6000; }
+  bool veOK() const { return fresh(0) && fresh(1) && fresh(3) && fresh(4); }
+  void refresh() {
+    historyIndex = 0;
+    info = 0;
+    lastRefresh = millis();
+  }
+  void reply() {
+    auto *b = decoder.bytes;
+    int n = decoder.n;
+    if (!waiting)
+      return;
+    if (waiting == 1 && b[0] == 5 && n == 4) {
+      firmware = le(b + 1);
+      waiting = 0;
+      return;
+    }
+    if (waiting == 4 && b[0] == 1 && n == 6) {
+      product = le(b + 2);
+      waiting = 0;
+      return;
+    }
+    if (n < 5 || b[0] != 7 || le(b + 1) != waiting)
+      return;
+    uint16_t id = waiting;
+    waiting = 0;
+    uint8_t flag = b[3], *p = b + 4;
+    int len = n - 5;
+    ve.good();
+    if (flag) {
+      rejected++;
+      lastReject = id;
+    }
+    if (id >= 0x1050 && id <= 0x106e) {
+      Day &d = days[id - 0x1050];
+      if (flag) {
+        d.valid = false;
+        return;
+      }
+      Day tmp;
+      if (!tmp.parse(p, len)) {
+        ve.bad++;
+        return;
+      }
+      // Never label yesterday's cached record as today after a rollover.
+      if (id == 0x1050) {
+        if (days[0].valid && days[0].seq != tmp.seq) {
+          for (auto &rec : days)
+            rec.valid = false;
+          historyIndex = 1;
+        }
+        historyAt = millis();
+      }
+      d = tmp;
+      return;
+    }
+    if (id == 0x104f) {
+      if (!flag && (len == 19 || len == 34)) {
+        memcpy(total, p, len);
+        totalLen = len;
+      } else
+        totalLen = 0;
+      return;
+    }
+    for (int j = 0; j < NR; j++)
+      if (regs[j].id == id) {
+        auto &s = samples[j];
+        s.at = millis();
+        s.flag = flag;
+        if (!flag && !decodeReg(regs[j], p, len, s.value))
+          s.flag = -2;
+        break;
+      }
+  }
+  uint16_t nextId() {
+    // Alternate a fast scan with background slots. No SET, reboot, bootloader
+    // or history-clear commands are exposed, including from the web interface.
+    int k = slot;
+    slot = (slot + 1) % 14;
+    if (k < FAST)
+      return regs[k].id;
+    if (k == 10 && info < 3) {
+      int i = info++;
+      return i == 0 ? 1 : i == 1 ? 4 : 0x104f;
+    }
+    if (k == 11 && historyIndex < 31)
+      return 0x1050 + historyIndex++;
+    if (k == 12 && millis() - historyAt > 30000 && historyIndex >= 31)
+      return 0x1050;
+    if (k == 13)
+      return 0;
+    int j = slow++;
+    if (slow >= NR)
+      slow = FAST;
+    return regs[j].id;
+  }
+  void tick(bool bmsEnabled) {
+    while (Serial2.available()) {
+      int r = decoder.feed(Serial2.read());
+      if (r < 0)
+        ve.bad++;
+      if (r == 1)
+        reply();
+    }
+    uint32_t now = millis();
+    if (now - lastRefresh >= 900000)
+      refresh();
+    if (waiting && now - sent > 300) {
+      for (int j = 0; j < NR; j++)
+        if (regs[j].id == waiting)
+          samples[j].flag = -3;
+      waiting = 0;
+      ve.timeouts++;
+      decoder.active = false;
+    }
+    if (!waiting && now - sent >= 70) {
+      sent = now;
+      waiting = nextId();
+      if (waiting == 1)
+        Serial2.print(":154\n");
+      else if (waiting == 4)
+        Serial2.print(":451\n");
+      else if (waiting) {
+        char req[12];
+        get(req, waiting);
+        Serial2.print(req);
+      }
+    }
+    if (!bmsEnabled)
+      return;
+    while (Serial1.available()) {
+      int r = parser.feed(Serial1.read());
+      if (r < 0)
+        jbd.bad++;
+      if (r == 1) {
+        uint8_t *b = parser.bytes;
+        if (b[1] == bCmd && pack.parse(b[1], b + 4, b[3])) {
+          jbd.good();
+          if (bCmd == 3)
+            lastBasic = millis();
+          else
+            cellsAt = millis();
+          bCmd = 0;
+        } else
+          jbd.bad++;
+      }
+    }
+    if (now - bmsSent >= 650) {
+      if (bCmd)
+        jbd.timeouts++;
+      parser.n = 0;
+      bmsSent = now;
+      bCmd = (blocked++ % 2) ? 4 : 3;
+      uint8_t request[] = {0xdd, 0xa5, bCmd, 0, 0xff, uint8_t(256 - bCmd),
+                           0x77};
+      Serial1.write(request, sizeof request);
+    }
+  }
+  void live(JsonObject o) {
+    o["ok"] = veOK();
+    for (int i = 0; i < NR; i++) {
+      if (fresh(i))
+        o[regs[i].key] = samples[i].value;
+      else
+        o[regs[i].key] = nullptr;
+    }
+    if (fresh(3) && fresh(4)) {
+      double watts = samples[3].value * samples[4].value;
+      o["out_w"] = round(watts * 100) / 100;
+      if (fresh(1) && samples[1].value >= 10)
+        o["eff_pct"] = round(1000 * watts / samples[1].value) / 10;
+      if (bmsOK() && abs(int32_t(lastBasic - samples[4].at)) < 2500) {
+        o["load_w"] = round((samples[4].value - pack.a) * pack.v * 100) / 100;
+      }
+    }
+    if (!fresh(2) && fresh(0) && fresh(1) && samples[0].value > 1)
+      o["pv_a_est"] = round(100 * samples[1].value / samples[0].value) / 100;
+  }
+  void battery(JsonObject o) {
+    o["ok"] = bmsOK();
+    if (!bmsOK())
+      return;
+    o["v"] = pack.v;
+    o["a"] = pack.a;
+    o["soc"] = pack.soc;
+    o["remaining_ah"] = pack.remaining;
+    o["capacity_ah"] = pack.capacity;
+    o["cycles"] = pack.cycles;
+    o["protect"] = pack.protect;
+    o["balance"] = pack.balance;
+    o["fets"] = pack.fets;
+    o["series"] = pack.series;
+    auto temps = o.createNestedArray("temps_c");
+    for (int i = 0; i < pack.ntc; i++)
+      temps.add(pack.temps[i]);
+    auto cells = o.createNestedArray("cells_mv");
+    if (cellsAt && millis() - cellsAt < 6000 && pack.count == pack.series)
+      for (int i = 0; i < pack.count; i++)
+        cells.add(pack.mv[i]);
+  }
+  void day(JsonObject o, int i) {
+    auto &d = days[i];
+    o["offset"] = i;
+    o["valid"] = d.valid;
+    if (!d.valid)
+      return;
+    o["seq"] = d.seq;
+    o["wh"] = d.wh;
+    o["peak_w"] = d.peak;
+    o["max_v"] = d.vmax * .01;
+    o["min_v"] = d.vmin * .01;
+    o["max_pv_v"] = d.pvmax * .01;
+    o["max_a"] = d.imax * .1;
+    o["bulk"] = d.bulk;
+    o["absorb"] = d.absorb;
+    o["float"] = d.fl;
+    auto faults = o.createNestedArray("errors");
+    for (auto f : d.faults)
+      faults.add(f);
+  }
+  void summary(JsonObject o) {
+    if (!totalLen)
+      return;
+    o["max_pv_v"] = le(total + 14) * .01;
+    o["max_v"] = le(total + 16) * .01;
+    if (totalLen == 34)
+      o["min_v"] = le(total + 19) * .01;
+    o["days"] = total[18];
+    o["system_kwh"] = u32(total + 10) * .01;
+    o["user_kwh"] = u32(total + 6) * .01;
+    auto f = o.createNestedArray("errors");
+    for (int i = 2; i <= 5; i++)
+      f.add(total[i]);
+  }
+};

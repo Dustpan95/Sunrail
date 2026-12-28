@@ -1,0 +1,53 @@
+# Sunrail · Solar Battery System Telemetry
+
+An ESP32 gateway for Victron SmartSolar VE.Direct HEX and JBD / Overkill Solar battery telemetry. One board reads two UARTs, serves its own dashboard and publishes directly to MQTT over Wi-Fi.
+
+**v0.1.0 · bench candidate** — Compiled for ESP32-WROOM. Tested with simulated protocol frames and browser fixtures. Hardware validation is still required. This is a standalone replacement for an existing sketch. Verify pin assignments and MQTT consumers before upgrading.
+
+![Sunrail dashboard showing simulated PV, charger and battery readings](docs/dashboard.jpg)
+
+## Start here
+
+1. Read the [build list, isolation checks and wiring table](docs/Build.md) **before attaching the serial cables**. Back up existing firmware privately.
+2. To try the console offline, open [web/index.html](web/index.html) from a downloaded copy in a browser. The file preview uses simulated data, never sends settings and saves no credentials.
+3. Build from the project root with PlatformIO Core or the PlatformIO extension for VS Code.
+
+```sh
+python -m pip install platformio==6.2.0
+pio run
+pio run -t upload
+pio device monitor -b 115200
+```
+
+4. On first boot, USB prints a randomly generated **admin** login and a separate temporary Wi-Fi access point key. Connect to the printed network, open **http://192.168.4.1** and enter the admin login. Lost the first password? Send `RESET-LOGIN` with a newline over USB.
+5. Set the station name, Wi-Fi, UART pins and broker in **Settings**. Save and reconnect at the printed IP or mDNS address. Leave the broker blank for local-only use. The console is compressed into flash at build time, with no filesystem upload, external scripts or cloud account.
+
+## What it reads
+
+| Connection | Default pins from the ESP32 perspective | Data |
+|---|---|---|
+| VE.Direct HEX · UART2 · 19200 8N1 | RX 16, TX 17 via isolated interface | PV and output readings, MPPT mode, temperatures, limits, charger configuration, faults and daily history |
+| JBD · UART1 · 9600 8N1 | RX 26, TX 27 via verified compatible interface | Voltage, signed current, capacity, SOC, temperatures, FETs, protection, balancing and individual cells |
+| USB · UART0 · 115200 | Reserved | First-run provisioning, IP and login recovery |
+
+The firmware sends read requests, product identification and ping only. It has no charger or BMS control actions. The 46 scalar definitions in [Registers.h](include/Registers.h) are a selected map for SmartSolar 100/30. Firmware versions and accessories determine which values exist. The console distinguishes unavailable values from zero. The system does not implement every vendor register, VictronConnect configuration writes or full-rate historical replay.
+
+**Overview** displays the power path, estimated DC load and a rolling 5, 15 or 60 minute browser trend. **Battery** shows individual cells and active protection flags. **History** exports CSV records for today and up to 30 prior controller days. **Diagnostics** shows register IDs, reply flags, last report age, link counters and troubleshooting suggestions. JSON exports include station details. Review them before sharing.
+
+## MQTT and HTTP
+
+[Topic reference, derived values and API](docs/Telemetry.md) · [Build and troubleshooting](docs/Build.md) · [VE.Direct HEX protocol](https://www.victronenergy.com/upload/documents/BlueSolar-HEX-protocol.pdf)
+
+A broker is optional. MQTT runs in a separate task with a bounded queue. Wi-Fi or broker loss does not intentionally pause serial polling. Data is posted as JSON, with a retained gateway availability marker and no subscribed command topics.
+
+### Network boundary
+
+Use a trusted, isolated LAN. The web interface uses HTTP Basic authentication and the broker connection uses plain MQTT. Neither transport encrypts traffic. Do not port-forward this device. Use a VPN for off-site access, a dedicated publish-only broker login and distinct credentials. Configuration is stored in ordinary ESP32 NVS. Protect physical and USB access. Never commit flash dumps, credentials or diagnostic exports.
+
+### Testing and contributing
+
+After `pio run`, execute `sh tools/test.sh` on a machine with a C++14 compiler. It runs the actual parser and scheduler against simulated UARTs. Optional browser smoke tests use `pip install playwright`, `playwright install chromium` and `python tests/dashboard.py`. Set CHROME_PATH for an existing Chromium binary.
+
+Before submitting a hardware report, include the board revision, product ID, firmware version and relevant register flags. Redact all identifiers and credentials. Start with an isolated bench supply and a backup. This independent project is not affiliated with Victron Energy, JBD or Overkill Solar.
+
+[MIT license](LICENSE) · Original project code by Dustpan95. Third-party dependencies retain their own licenses.
