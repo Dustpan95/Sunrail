@@ -1,4 +1,4 @@
-# Sunrail 0.3.0 regression report
+# Sunrail 0.4.0 regression report
 
 **Bench candidate for a classic ESP32-WROOM-32 with 4 MiB flash.** The application builds and the following host and browser checks passed. No board was flashed. Simulated elapsed time does not establish real uptime.
 
@@ -6,10 +6,12 @@
 |---|---|
 | Serial acquisition | 24 simulated hours, 1,142,110 VE.Direct and 123,039 JBD frames, 24 outages and a 32-bit millisecond rollover. Independent 21-minute link failures exercised history recovery. |
 | MQTT | A simulated client consumed 178,464 messages through 24 reconnects with zero unexpected drops. A separate queue pressure test deliberately dropped 20. |
-| Settings | A full-length configuration encoded to 1,237 bytes. Mock NVS tests covered read and write failures, redaction, migration and destination changes. |
+| Settings | A full-length configuration encoded to 1,443 bytes. Mock NVS tests covered read and write failures, redaction, migration and destination changes. |
 | Wi-Fi and updates | AP retry, fallback, rollover and maintenance timing passed. Tests fed the built application through mock flash in both slot directions, including 83 split headers, timeout boundaries, retry, confirmation and rollback requests. |
 | Manual control | Mock UART checked both switch directions, 15 blocked requests and six uncertain outcomes without replay. Tests covered input types, local authorization, expiry, cooldown and readback through rollover. Chromium covered cancel, simulated switching, loss, night operation and a mocked device POST. |
-| Fit | The local build used 56,468 bytes of static RAM. The 897,040-byte application left 413,680 bytes in each 1,310,720-byte slot. Check the bundle's firmware/BUILD.txt for the exact build. Static RAM excludes runtime allocations. |
+| BMS and relay | Eight JBD state transitions, ten blocked or uncertain cases, pin conflicts, pulse duration bounds, cooldown, timer failure and both relay modes. Browser tests switched the demo FETs and relay. |
+| Signed commands | A loopback MQTT broker, the Python client and a host bridge to the C++ command handler exercised all 12 operations and replayed an earlier ON after OFF. UARTs and GPIO were simulated. The ESP32 network stack still requires bench testing. |
+| Fit | The local build used 59,404 bytes of static RAM. The 909,424-byte application left 401,296 bytes in each 1,310,720-byte slot. Check the bundle's firmware/BUILD.txt for the exact build. Static RAM excludes runtime allocations. |
 | Chromium | All five views at 320, 390, 768 and 1380 CSS pixels. Tests parsed CSV and JSON exports, exercised settings validation and checked simulated disconnects. Mock HTTP covered the setup portal, temperature persistence, failed connectivity, reconnect and upload handling. |
 
 ## Changes since 0.2.0
@@ -33,7 +35,19 @@ python tools/release.py
 
 Packaging exports the Git index and checks the embedded dashboard, application digest, slot limits and OTA payload. Move any previous dist/Sunrail directory before packaging. The [Firmware workflow](../.github/workflows/build.yml) runs the host tests under AddressSanitizer and UndefinedBehaviorSanitizer. Review both firmware and browser jobs for the same commit. The [Pages workflow](../.github/workflows/pages.yml) deploys only the generated static site.
 
+### Optional broker integration
+
+Run in a clean Python environment. The adapter binds a temporary broker to loopback and uses synthetic inputs only.
+
+```sh
+python -m pip install amqtt==0.12.2 paho-mqtt==2.2.0
+c++ -std=c++14 -Itests/stubs -Iinclude -Isrc -I.pio/libdeps/esp32dev/ArduinoJson/src tests/outputs.cpp -lcrypto -o /tmp/sunrail-output-test
+python tests/broker.py /tmp/sunrail-output-test
+```
+
 ## Remaining hardware checks
+
+Start with an unconnected dry contact and verify polarity, boot behavior, pulse width, restart and network loss. Confirm the exact BMS name, UART levels and ground isolation. Verify command refusal under battery protection, both FET states and independent recovery before connecting loads.
 
 Validate [charger control](Control.md) separately on an isolated bench. Confirm normal LAN and fallback AP refusal, the BOOT window, both switch directions, actual charger state and the independent local recovery path. Host tests do not establish the wiring, real HTTP interface binding or controller behavior.
 

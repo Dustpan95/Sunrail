@@ -1,6 +1,6 @@
 # Build list and commissioning
 
-Sunrail v0.3.0 · ESP32-WROOM-32 development board · SmartSolar MPPT 100/30 · optional JBD UART BMS
+Sunrail v0.4.0 · ESP32-WROOM-32 development board · SmartSolar MPPT 100/30 · optional JBD UART BMS
 
 Monitoring is read-only by default. Review the [manual charger control procedure](Control.md) before using maintenance mode. Keep all charger, BMS, fuse and disconnect protections independent of the ESP32. First test with the two data cables unplugged. Back up the existing application and flash before replacing firmware. Do not publish a board backup because it can contain credentials.
 
@@ -18,6 +18,8 @@ Monitoring is read-only by default. Review the [manual charger control procedure
 | 1 | Regulated 5 V supply, ≥1 A continuous | Existing isolated USB adapter or a DC/DC converter rated over the entire battery operating range. See isolation check below. |
 | 1 set | Enclosure, terminals, strain relief, insulated wire, standoffs, data USB cable | Nonmetallic around the onboard antenna. Use a suitably protected low-voltage branch with source-side overcurrent protection sized for the wire and converter. |
 
+For inverter control add a compatible isolated dry-contact relay driver, supply, suppression and inactive bias. Read [inverter remote requirements](Control.md#inverter-remote) first. The optional GPIO defaults to 25 with relay operation disabled.
+
 ## Wiring
 
 Disconnect sources following the equipment manuals before wiring. The only Victron connection is the low-voltage communications port. Never land PV wiring on the gateway. Check the connector orientation against the [VE.Direct specification, page 2](https://www.victronenergy.com/upload/documents/VE.Direct-Protocol-3.34.pdf) or the current revision on the [technical documents page](https://www.victronenergy.com/support-and-downloads/technical-information). Use pin numbers, not a guessed left-to-right order.
@@ -31,7 +33,7 @@ Disconnect sources following the equipment manuals before wiring. The only Victr
 
 Place C1 across pins 1–4, C2 across 8–5 and the 10 kΩ from pin 3 to pin 1 of the isolator. The VE.Direct power pin supplies only the charger-facing isolator electronics. Its limit is 10 mA average and 20 mA for 5 ms. Never feed the ESP32 from it. Confirm the actual supply before plugging in. The isolated domains must not be bridged by the PCB, a USB shield, a grounded oscilloscope clip or another accessory.
 
-**Battery return check.** The BMS serial ground may reference cell negative (B−). A non-isolated converter supplied from protected pack negative (P−) can bridge a low-side BMS through the UART ground. Check the vendor wiring and isolation with all sources removed. If uncertain, isolate the BMS UART as well. A VE.Direct isolator alone does not break that other path. Keep the gateway supply on the protected side. Avoid paralleling USB power and an external 5 V input unless the board specifically permits it.
+**Battery return check.** The BMS serial ground may reference cell negative (B−). A non-isolated converter supplied from protected pack negative (C− on the SP04S020, sometimes P−) can bridge a low-side BMS through the UART ground. Check the vendor wiring and isolation with all sources removed. If uncertain, isolate the BMS UART as well. A VE.Direct isolator alone does not break that other path. Keep the gateway supply on the protected side. Avoid paralleling USB power and an external 5 V input unless the board specifically permits it.
 
 | ESP pin | JBD interface, through appropriate isolation |
 |---|---|

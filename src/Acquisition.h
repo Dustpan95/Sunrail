@@ -3,6 +3,7 @@
 #include <ArduinoJson.h>
 #include "Registers.h"
 #include "ChargerControl.h"
+#include "BmsControl.h"
 using namespace wire;
 // A disconnected sensor may stay offline for more than one millis() cycle.
 // Use monotonic 64-bit time for sample age, keeping short poll timers 32-bit.
@@ -30,6 +31,9 @@ struct Link {
 struct Acquisition {
   Link ve, jbd;
   ChargerControl control;
+  BmsControl fet;
+  bool identifyBms = false;
+  bool writing() const { return control.busy() || fet.busy(); }
   bool chargeAllowed(bool bms) const {
     return !bms || (bmsOK() && !pack.protect && (pack.fets & 1));
   }
@@ -162,6 +166,7 @@ struct Acquisition {
     return regs[j].id;
   }
   void tick(bool bmsEnabled, bool armed = false) {
+    fet.valid(uptimeMs(), armed && bmsEnabled);
     tickBattery(bmsEnabled, millis());
     control.valid(uptimeMs(), armed);
     while (Serial2.available()) {
@@ -219,7 +224,15 @@ struct Acquisition {
         jbd.bad++;
       if (r == 1) {
         uint8_t *b = parser.bytes;
-        if (b[1] == bCmd && pack.parse(b[1], b + 4, b[3])) {
+        if (!bCmd && fet.busy()) {
+          if (fet.reply(Serial1,b,pack,uptimeMs())) {
+            jbd.good();
+            lastBasic = fet.busy() ? 0 : uptimeMs();
+          }
+        } else if (bCmd==5 && b[1]==5) {
+          fet.identify(b+4,b[3]);
+          bCmd = 0;
+        } else if (b[1] == bCmd && pack.parse(b[1], b + 4, b[3])) {
           jbd.good();
           if (bCmd == 3)
             lastBasic = uptimeMs();
@@ -230,12 +243,21 @@ struct Acquisition {
           jbd.bad++;
       }
     }
+    if (fet.busy()) {
+      if (bCmd && now-bmsSent < 650) return;
+      if (bCmd) { bCmd=0; ++jbd.timeouts; }
+      if (!fet.sent) parser.n = 0;
+      fet.service(Serial1, uptimeMs());
+      bmsSent = now;
+      return;
+    }
     if (now - bmsSent >= 650) {
       if (bCmd)
         jbd.timeouts++;
       parser.n = 0;
       bmsSent = now;
-      bCmd = (blocked++ % 2) ? 4 : 3;
+      bCmd = identifyBms && lastBasic ? 5 : ((blocked++ % 2) ? 4 : 3);
+      if (bCmd == 5) identifyBms = false;
       uint8_t request[] = {0xdd, 0xa5, bCmd, 0, 0xff, uint8_t(256 - bCmd),
                            0x77};
       Serial1.write(request, sizeof request);
@@ -263,6 +285,7 @@ struct Acquisition {
   }
   void battery(JsonObject o) {
     o["ok"] = bmsOK();
+    if (*fet.model) o["model"] = fet.model;
     if (!bmsOK())
       return;
     o["v"] = pack.v;

@@ -100,6 +100,40 @@ int main() {
   assert(!reboot.load(true) && writes == before);
   assert(reboot.load() && *reboot.apKey && writes == before + 1);
   assert(!strcmp(c.admin, reboot.admin) && !strcmp(c.ssid, reboot.ssid));
+  Config cfg;
+  assert(cfg.load() && !cfg.remote && !cfg.bmsWrite && !cfg.relayMode);
+  cfg.write(d.to<JsonObject>());
+  for (auto k : {"remote","veWrite","bmsWrite","relayWrite","relayLow","relayPin","relayMode","pulseMs","keySet"})
+    d.remove(k);
+  Config migration = cfg;
+  assert(migration.read(d.as<JsonObject>()) && !migration.remote && !migration.relayMode);
+  assert(!migration.outputsChanged(cfg));
+  d["relayMode"]=2;
+  d["relayPin"]=cfg.vrx;
+  assert(!ok());
+  d["relayPin"]=34;
+  assert(!ok());
+  d["relayPin"]=25;
+  for(int duration:{0,99,5001}) { d["pulseMs"]=duration; assert(!ok()); }
+  d["pulseMs"]=500;
+  d["remote"]="true"; assert(!ok());
+  d["remote"]=true; assert(!ok());
+  d["host"]="example.invalid";
+  d["commandKey"]=String(32,'v');
+  d["relayLow"]=true;
+  d["relayWrite"]=true;
+  assert(migration.read(d.as<JsonObject>()) && migration.outputsChanged(cfg));
+  assert(migration.store() && cfg.load(true) && cfg.remote && cfg.relayWrite && cfg.relayLow);
+  cfg.write(d.to<JsonObject>());
+  assert(!d.containsKey("commandKey") && d["keySet"]==true);
+  String exported; serializeJson(d,exported); assert(!deserializeJson(d,exported));
+  d["commandKey"]="";
+  assert(cfg.read(d.as<JsonObject>()) && strlen(cfg.commandKey)==32);
+  d["clearKey"]=true;
+  Config tmp=cfg;
+  assert(!tmp.read(d.as<JsonObject>()));
+  d["remote"]=false;
+  assert(cfg.read(d.as<JsonObject>()) && !*cfg.commandKey);
   Config full;
   // Worst-case escaping for fields that permit quotes or backslashes.
   auto fill = [](auto &s, char value) {
@@ -108,6 +142,7 @@ int main() {
   };
   fill(full.ssid, '"');
   fill(full.wifiKey, '"');
+  fill(full.commandKey, 'x');
   fill(full.admin, '"');
   fill(full.apKey, '"');
   fill(full.secret, '"');

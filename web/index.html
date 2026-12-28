@@ -1395,7 +1395,77 @@
         flashing = false,
         initial = true;
       let sending = false, simulatedOn = true, simulatedResult = "No simulated command yet.";
+      let demoFets = 3, demoRelay = false, pulseTimer, outputMessage = "";
+      function outputUI() {
+        const el = $("#outputControl");
+        if (!el || flashing) return;
+        const {b,d,control:c={}} = data, r = d.relay || {};
+        const armed = demo || (d.maintenance && d.ap && !d.pending && c.challenge);
+        const allow = armed && !offline && !sending && !saving && !c.busy;
+        const fetOK = allow && b.ok && b.series === 4 && !b.protect && c.bms_write;
+        const fetLabel = (bit) => b.ok ? b.fets & bit ? "On" : "Off" : "Unknown";
+        el.innerHTML = '<div class="box mt"><div class="row"><h2>Battery switches</h2>' +
+          tag(demo ? "Simulation" : fetOK ? "Maintenance" : "Locked", !fetOK) + '</div>' +
+          line("JBD identity", esc(b.model || "Awaiting identification")) +
+          line("Charge FET",fetLabel(1)) + line("Discharge FET",fetLabel(2)) +
+          '<div class="actions"><button id="chargeFet"></button><button id="dischargeFet"></button></div>' +
+          '<p class="mt">' + esc(c.bms_status || "") + '</p></div>' +
+          '<div class="box mt"><div class="row"><h2>Inverter remote</h2>' +
+          tag(["Disabled","Maintained","Momentary"][r.mode] || "Unavailable", !r.ready) + '</div>' +
+          line("Relay output", r.ready ? r.contact ? "Energized" : "Released" : "Unavailable") +
+          '<p>Inverter power is unconfirmed. A pulse may toggle either way.</p><div class="actions" id="relayActions"></div>' +
+          '<p role="status" class="mt" id="relayResult"></p></div>';
+        $("#relayResult").textContent = outputMessage;
+        for (const [key,bit] of [["charge",1],["discharge",2]]) {
+          const btn = $("#"+key+"Fet"), on = !!(b.fets & bit);
+          btn.textContent = (on ? "Disable " : "Enable ") + key + " FET";
+          btn.disabled = !fetOK;
+          btn.onclick = () => issue("bms."+key+(on?"_off":"_on"),btn.textContent);
+        }
+        for (const op of r.mode===2 ? ["pulse"] : r.mode===1 ? ["on","off"] : []) {
+          const btn = document.createElement("button");
+          btn.id = "relay_"+op;
+          btn.disabled = !allow || !r.ready || (op==="on" ? r.contact : op==="pulse" ? r.contact : !r.contact);
+          btn.textContent = op==="pulse" ? "Pulse "+r.pulse_ms+" ms" : op==="on" ? "Energize relay" : "Release relay";
+          btn.onclick = () => issue("inverter."+op,btn.textContent);
+          $("#relayActions").append(btn);
+        }
+        async function issue(op,label) {
+          if (!allow || sending || flashing || saving) return;
+          if (!confirm((demo?"SIMULATION":d.name)+" · "+label+"? This may start or stop connected loads.")) return;
+          sending = true;
+          chargerUI();
+          try {
+            if (demo) {
+              if (op.startsWith("bms.")) {
+                const bit = op.startsWith("bms.charge") ? 1 : 2;
+                demoFets = op.endsWith("_on") ? demoFets | bit : demoFets & ~bit;
+              } else {
+                demoRelay = op !== "inverter.off";
+                outputMessage = "Simulated · "+label;
+                if (op==="inverter.pulse") pulseTimer = setTimeout(()=>{
+                  demoRelay=false;
+                  outputMessage="Simulated pulse complete.";
+                  data=fixture(count());
+                  update();
+                },r.pulse_ms);
+              }
+              data=fixture(count());
+            } else {
+              toast(await api("output",{op,challenge:c.challenge}));
+            }
+          } catch (err) {
+            toast("Verify locally before retrying. "+err.message);
+          } finally {
+            if (!demo) delete c.challenge;
+            sending=false;
+            update();
+            if (!demo) tick();
+          }
+        }
+      }
       function chargerUI() {
+        outputUI();
         const wrap = $("#chargerControl");
         if (!wrap || flashing) return;
         const {v, d, control: c = {}} = data;
@@ -1646,7 +1716,7 @@
           );
         }
         view.innerHTML =
-          '<div id="chargerControl" class="box"></div><form class="mt"><div class="box"><h2>Station & access</h2><div class="inputs">' +
+          '<div id="chargerControl" class="box"></div><div id="outputControl"></div><form class="mt"><div class="box"><h2>Station & access</h2><div class="inputs">' +
           field("Station name", "name", 32) +
           field(
             "New admin password · 12+ characters",
@@ -1667,16 +1737,33 @@
           field("Base topic", "topic", 80) +
           field("Publish interval · seconds", "period", 300, "number") +
           field("Clear stored broker password", "clearSecret", 0, "checkbox") +
-          '</div><p>Publishes to <code id="sample"></code> and sibling topics. The broker has no control channel.</p></div><div class="box mt"><h2>Serial connections</h2><p class="mt">Select four distinct ESP32 GPIOs. Match the wiring before saving. Serial settings do not change battery or charger limits.</p><div class="inputs">' +
+          '</div><p>Publishes to <code id="sample"></code> and sibling topics. Signed commands are optional. Use an isolated broker and per-device permissions.</p></div><div class="box mt"><h2>Serial connections</h2><p class="mt">Select four distinct ESP32 GPIOs. Match the wiring before saving. Serial settings do not change battery or charger limits.</p><div class="inputs">' +
           field("VE.Direct RX · 19200", "vrx", 0, "pin") +
           field("VE.Direct TX", "vtx", 0, "pin") +
           field("JBD RX · 9600", "brx", 0, "pin") +
           field("JBD TX", "btx", 0, "pin") +
           field("Enable BMS polling", "bms", 0, "checkbox") +
+          '</div></div><div class="box mt"><h2>Inverter relay</h2><p class="mt">Use an isolated dry contact on the remote input. Output starts released. Save to apply wiring changes.</p><div class="inputs">' +
+          '<label>Contact mode<select name="relayMode"><option value="0">Disabled</option><option value="1">Maintained · hold</option><option value="2">Momentary · pulse</option></select></label>' +
+          field("Relay GPIO", "relayPin", 0, "pin") +
+          field("Pulse width · ms", "pulseMs", 5000, "number",100) +
+          field("Active-low relay driver", "relayLow", 0, "checkbox") +
+          '</div></div><div class="box mt"><h2>Command permissions</h2><p class="mt">Open the maintenance AP to enable outputs or change command destinations. BMS control requires a matching four-cell SP04S020. MQTT requests use HMAC-SHA256.</p><div class="inputs">' +
+          field("Allow BMS switching · local and signed MQTT", "bmsWrite",0,"checkbox") +
+          field("Accept signed MQTT commands", "remote",0,"checkbox") +
+          field("Allow MQTT charger switching", "veWrite",0,"checkbox") +
+          field("Allow MQTT inverter relay", "relayWrite",0,"checkbox") +
+          field("Signing key · 32–64 printable ASCII, no spaces", "commandKey",64,"password") +
+          field("Clear signing key","clearKey",0,"checkbox") +
           '</div></div><div class="actions"><button class="primary" type="submit">' +
           (demo ? "Apply to demo" : "Save and restart") +
           '</button><button type="button" id="cancel">Discard changes</button></div></form><div id="fw" class="box mt"></div>';
         let f = $("form");
+        f.elements.relayMode.value = String(C.relayMode ?? 0);
+        f.elements.relayMode.onchange = () => {
+          f.elements.pulseMs.closest("label").hidden = f.elements.relayMode.value!=="2";
+        };
+        f.elements.relayMode.onchange();
         $("#discover").onclick = networks;
         firmwareUI();
         chargerUI();
@@ -1688,7 +1775,7 @@
             "secret",
             "admin",
             "wifiKey",
-            "clearWifi",
+            "clearWifi", "commandKey", "clearKey",
             "clearSecret",
           ]) {
             let input = f.elements[k];
@@ -1731,10 +1818,18 @@
           }
           let a = Object.fromEntries(new FormData(f));
           if (demo) a.ssid = f.elements.ssid.value;
-          for (let k of ["port", "period", "vrx", "vtx", "brx", "btx"])
+          for (let k of ["port", "period", "vrx", "vtx", "brx", "btx", "relayMode", "relayPin", "pulseMs"])
             a[k] = +a[k];
-          for (let k of ["bms", "clearSecret", "clearWifi"])
+          for (let k of ["bms", "clearSecret", "clearWifi","bmsWrite","remote","veWrite","relayWrite","relayLow","clearKey"])
             a[k] = f.elements[k].checked;
+          if (a.relayMode && [a.vrx,a.vtx,a.brx,a.btx].includes(a.relayPin))
+            return toast("Choose a relay GPIO separate from both UARTs.");
+          if (a.bmsWrite && !a.bms) return toast("Enable BMS polling or disable BMS switching.");
+          if (a.relayWrite && !a.relayMode) return toast("Choose a relay mode or disable MQTT relay control.");
+          if (a.commandKey && (!/^[!-~]{32,64}$/.test(a.commandKey) || a.clearKey))
+            return toast("Use a 32–64 character signing key with no spaces, or clear it.");
+          if (a.remote && (!a.host || (!demo && (a.clearKey || (!C.keySet && !a.commandKey)))))
+            return toast("Signed MQTT requires a host and signing key.");
           if ((a.clearWifi && a.wifiKey) || (a.clearSecret && a.secret))
             return toast("Choose either a new password or the clear option.");
           if (new Set([a.vrx, a.vtx, a.brx, a.btx]).size !== 4)
@@ -1815,7 +1910,8 @@
         vtx: 17,
         brx: 26,
         btx: 27,
-        bms: true,
+        bms: true, bmsWrite:false, remote:false, veWrite:false,
+        relayMode:0, relayPin:25, pulseMs:500, relayLow:false, relayWrite:false,
       };
       function fixture(index) {
         let pv =
@@ -1824,7 +1920,7 @@
             10 * Math.sin(index / 7) +
             4 * Math.sin(index / 2) -
             88 * Math.pow(Math.max(0, Math.cos(index / 49)), 16),
-          mode = scene === "fault" ? 2 : scene === "night" || !simulatedOn ? 0 : 3,
+          mode = scene === "fault" ? 2 : scene === "night" || !simulatedOn || (mock.bms && !(demoFets & 1)) ? 0 : 3,
           sun = mode === 3 ? (scene === "shade" ? 0.22 : 1) : 0,
           input = pv * sun,
           pvV =
@@ -1837,14 +1933,16 @@
                   : 35.68,
           w = input * 0.967,
           a = w / 13.42,
-          net = a - load / 13.36,
+          net = a - ((demoFets & 2) ? load / 13.36 : 0),
           veLost = scene === "veLost",
           bmsLost = scene === "bmsLost";
         const frame = {
           control: {
             busy: false,
             status: simulatedResult,
-            battery_ok: !mock.bms || !bmsLost,
+            battery_ok: !mock.bms || (!bmsLost && !!(demoFets & 1)),
+            bms_write: mock.bmsWrite,
+            bms_status: mock.bmsWrite ? "Simulated FET states." : "Enable BMS switching under Command permissions.",
           },
           v: {
             ok: true,
@@ -1860,7 +1958,7 @@
             tracker: mode === 3 ? 2 : 0,
             temp_c: mode === 2 ? 89 : mode === 0 ? 18.5 : 37.9,
             off_mask: (scene === "night" ? 1 : 0) | (simulatedOn ? 0 : 4) | (mode === 2 ? 16 : 0),
-            load_w: mock.bms ? load : null,
+            load_w: mock.bms ? ((demoFets & 2) ? load : 0) : null,
             eff_pct: input > 10 ? 96.7 : null,
             today_kwh: 1.34,
             peak_w: 294,
@@ -1883,15 +1981,16 @@
                 cycles: 178,
                 protect: 0,
                 balance: 0,
-                fets: 3,
+                series: 4, fets: demoFets, model: "JBD-SP04S020",
                 temps_c: [23.2, 24.6],
                 cells_mv: [3339, 3342, 3338, 3341],
               }
             : { ok: false },
           d: {
+            relay: {mode:mock.relayMode, ready:!!mock.relayMode, contact:demoRelay, pulse_ms:mock.pulseMs},
             name: mock.name,
             node: "sunrail-demo",
-            version: "0.3.0",
+            version: "0.4.0",
             slot: "app0",
             slot_bytes: 1310720,
             image_bytes: 894976,
@@ -1940,10 +2039,11 @@
                 admin,
                 apKey,
                 secret,
-                clearSecret,
+                clearSecret, commandKey, clearKey,
                 clearWifi,
                 ...rest
               } = body;
+              clearTimeout(pulseTimer); demoRelay = false; outputMessage = "";
               mock = rest;
               data = fixture(count());
               C = rest;
@@ -2051,7 +2151,7 @@
         $("#side").innerHTML =
           "<b>" +
           esc(d.node || "Sunrail") +
-          "</b><br>ESP32-WROOM · v0.3.0<br>" +
+          "</b><br>ESP32-WROOM · v0.4.0<br>" +
           dot(!offline && v.ok) +
           (demo
             ? "Simulation"

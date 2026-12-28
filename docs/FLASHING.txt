@@ -1,10 +1,10 @@
-Sunrail 0.3.0 | Classic ESP32-WROOM-32, 4 MiB | Bench candidate
+Sunrail 0.4.0 | Classic ESP32-WROOM-32, 4 MiB | Bench candidate
 Read docs/Build.md and docs/Updates.md before powering equipment.
 Keep a private backup. Disconnect serial equipment for initial commissioning.
 Check both files from the firmware directory with sha256sum -c SHA256SUMS.
 These hashes check integrity. Use only a trusted source.
 
-Already running Sunrail 0.2.x with the standard two-slot layout?
+Already running Sunrail 0.2.x or 0.3.x with the standard two-slot layout?
 Use Sunrail-WROOM.sru through Settings > Firmware & updates.
 After startup, hold BOOT for three seconds and release. Join the maintenance
 network and open http://192.168.4.1/ in a browser. Confirm the new version,

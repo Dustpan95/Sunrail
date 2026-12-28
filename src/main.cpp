@@ -1,6 +1,9 @@
 #include "Acquisition.h"
 #include "CommandGate.h"
 #include "Config.h"
+#include "Remote.h"
+#include <driver/gpio.h>
+#include <esp_timer.h>
 #include "Telemetry.h"
 #include "Dashboard.h"
 #include "Firmware.h"
@@ -24,8 +27,33 @@ bool ap = false, maintenance = false;
 uint32_t openedAt = 0;
 DNSServer dns;
 Firmware ota;
+Relay relay;
+Remote remote;
+esp_timer_handle_t releaseTimer = nullptr;
+void setupRelay() {
+  if (!cfg.relayMode || ota.pending) return;
+  const auto pin = gpio_num_t(cfg.relayPin);
+  // Preload the inactive level before enabling the output driver.
+  gpio_config_t io{};
+  io.pin_bit_mask = 1ULL << cfg.relayPin;
+  io.mode = GPIO_MODE_OUTPUT;
+  if (gpio_set_level(pin,cfg.relayLow) != ESP_OK || gpio_config(&io)!=ESP_OK) return;
+  relay.drive = [](bool active) {
+    gpio_set_level(gpio_num_t(cfg.relayPin),active != cfg.relayLow);
+  };
+  if (cfg.relayMode==2) {
+    esp_timer_create_args_t timer{};
+    timer.callback = [](void*) { relay.release(); };
+    timer.name = "relay-release";
+    if (esp_timer_create(&timer,&releaseTimer)!=ESP_OK) return;
+    relay.oneShot = [](unsigned ms) {
+      return esp_timer_start_once(releaseTimer,1000ULL*ms)==ESP_OK;
+    };
+  }
+  relay.ready = true;
+}
 bool canUpload() {
-  return !bus.control.busy() && ap && sunrail::openWindow(maintenance, millis(), openedAt) &&
+  return !bus.writing() && ap && sunrail::openWindow(maintenance, millis(), openedAt) &&
          !ota.pending && !rebootAt;
 }
 bool setupClient() { return ap && http.client().localIP() == WiFi.softAPIP(); }
@@ -35,7 +63,7 @@ bool commandWindow() {
   return ap && sunrail::openWindow(maintenance, millis(), openedAt) &&
          !ota.pending && !ota.receiving && !ota.ready && !rebootAt;
 }
-QueueHandle_t queueOut = nullptr;
+QueueHandle_t queueOut = nullptr, queueIn = nullptr, replies = nullptr;
 std::atomic<bool> connected{false};
 std::atomic<int> brokerState{-1};
 std::atomic<unsigned> drops{0}, published{0}, sessions{0};
@@ -53,6 +81,15 @@ void publisher(void *) {
     return;
   }
   String root = String(cfg.topic) + "/", lwt = root + "availability";
+  const String requestTopic = root + "command";
+  if (cfg.remote) client.setCallback([&requestTopic](char *topic,uint8_t *data,unsigned len) {
+    if (requestTopic!=topic || !len || len>240 || memchr(data,0,len)) return;
+    Incoming in{};
+    in.session = sessions.load();
+    in.received = uptimeMs();
+    memcpy(in.data,data,len);
+    if (!xQueueSend(queueIn,&in,0)) drops++;
+  });
   static Message m;
   for (;;) {
     if (!WiFi.isConnected() || !client.connected()) {
@@ -63,11 +100,13 @@ void publisher(void *) {
         continue;
       }
       xQueueReset(queueOut);
+      if (cfg.remote) { xQueueReset(queueIn); xQueueReset(replies); }
       bool ok = client.connect(node.c_str(), *cfg.user ? cfg.user : nullptr,
                                *cfg.user ? cfg.secret : nullptr, lwt.c_str(), 1,
                                true, "offline");
       brokerState = client.state();
-      if (!ok || !client.publish(lwt.c_str(), "online", true)) {
+      if (!ok || (cfg.remote && !client.subscribe(requestTopic.c_str(),0)) ||
+          !client.publish(lwt.c_str(), "online", true)) {
         tcp.stop();
         delay(5000);
         continue;
@@ -80,7 +119,8 @@ void publisher(void *) {
       connected = false;
       continue;
     }
-    if (xQueueReceive(queueOut, &m, pdMS_TO_TICKS(25))) {
+    if ((cfg.remote && xQueueReceive(replies,&m,0)) ||
+        xQueueReceive(queueOut, &m, pdMS_TO_TICKS(25))) {
       if (!m.current(sessions.load()) ||
           !client.publish((root + m.suffix).c_str(), m.data, false))
         drops++;
@@ -89,7 +129,31 @@ void publisher(void *) {
     }
   }
 }
+bool mqttWindow() {
+  return cfg.remote && *cfg.host && connected.load() && WiFi.isConnected() &&
+         !ap && !maintenance && !ota.pending && !ota.receiving && !ota.ready && !rebootAt;
+}
+void commandTick() {
+  if (remote.pending && (!mqttWindow() || remote.session!=sessions.load())) {
+    bus.control.valid(uptimeMs(),false);
+    bus.fet.valid(uptimeMs(),false);
+  }
+  if (!mqttWindow()) { remote.reset(); return; }
+  const unsigned session = sessions.load();
+  Incoming in{};
+  bool received = xQueueReceive(queueIn,&in,0);
+  remote.run(session,received ? &in : nullptr,cfg,bus,relay,
+    [session](const char *topic, JsonDocument &doc) {
+      static Message m;
+      if (m.prepare(topic,doc,session) && xQueueSend(replies,&m,0)) return true;
+      drops++;
+      return false;
+    });
+}
 void diag(JsonObject o) {
+  o["remote"] = cfg.remote;
+  o["refused"] = remote.refused;
+  relay.report(cfg,o.createNestedObject("relay"));
   o["node"] = node;
   o["name"] = cfg.name;
   o["ip"] = WiFi.isConnected() ? WiFi.localIP().toString()
@@ -99,7 +163,7 @@ void diag(JsonObject o) {
   o["maintenance"] = maintenance;
   o["ota_open"] = canUpload();
   o["pending"] = ota.pending;
-  o["version"] = "0.3.0";
+  o["version"] = "0.4.0";
   o["slot"] = esp_ota_get_running_partition()->label;
   auto next = esp_ota_get_next_update_partition(nullptr);
   if (next)
@@ -257,11 +321,33 @@ void setupWeb() {
   http.collectHeaders(fields, 2);
   http.addHandler(new UpdateHandler());
   http.on("/api/scan", HTTP_POST, scan);
+  http.on("/api/output", HTTP_POST, [] {
+    if (!auth(true)) return;
+    if (!commandWindow() || !setupClient()) {
+      http.send(403,"text/plain","Use the maintenance AP.");
+      return;
+    }
+    StaticJsonDocument<256> doc;
+    String body = http.arg("plain");
+    if (http.header("Content-Type")!="application/json" || body.length()>100 ||
+        deserializeJson(doc,body) || !doc.is<JsonObject>() || doc.size()!=2 ||
+        !Remote::textField(doc["op"],24) || !doc["challenge"].is<uint32_t>() ||
+        !gate.current() || doc["challenge"].as<uint32_t>()!=gate.challenge) {
+      http.send(409,"text/plain","Wait for fresh authorization.");
+      return;
+    }
+    const char *op=doc["op"];
+    gate.challenge=0;
+    Outcome r = dispatch(op,cfg,bus,relay,false);
+    if (r==Outcome::Accepted) http.send(202,"text/plain","Checking device. Wait for readback.");
+    else if (r==Outcome::Output) http.send(200,"text/plain","Relay commanded. Inverter state unknown.");
+    else http.send(409,"text/plain","Check output settings, battery status and cooldown.");
+  });
   http.on("/api/charger", HTTP_POST, [] {
     if (!auth(true)) return;
     const String body = http.arg("plain");
     const int result = http.header("Content-Type") != "application/json" ? 400 :
-        gate.submit(bus, commandWindow() && setupClient(), cfg.bms,
+        gate.submit(bus, commandWindow() && !bus.fet.busy() && setupClient(), cfg.bms,
                     body.c_str(), body.length());
     const char *message = "Expected enable and challenge.";
     if (result == 403) message = "Use the physically opened maintenance AP.";
@@ -272,7 +358,7 @@ void setupWeb() {
   http.on("/api/restart", HTTP_POST, [] {
     if (!auth(true))
       return;
-    if (ota.pending || bus.control.busy()) {
+    if (ota.pending || bus.writing()) {
       http.send(409, "text/plain", "Waiting for boot confirmation or command completion.");
       return;
     }
@@ -306,10 +392,12 @@ void setupWeb() {
     bus.battery(d.createNestedObject("b"));
     diag(d.createNestedObject("d"));
     auto c = d.createNestedObject("control");
-    c["busy"] = bus.control.busy();
+    c["busy"] = bus.writing();
     c["status"] = bus.control.status;
+    c["bms_status"] = bus.fet.status;
+    c["bms_write"] = cfg.bmsWrite;
     c["battery_ok"] = bus.chargeAllowed(cfg.bms);
-    if (commandWindow() && setupClient()) {
+    if (commandWindow() && !bus.writing() && setupClient()) {
       auto token = gate.issue(bus.control, true, esp_random());
       if (token) c["challenge"] = token;
     }
@@ -357,7 +445,7 @@ void setupWeb() {
   http.on("/api/config", HTTP_POST, [] {
     if (!auth(true))
       return;
-    if (ota.pending || rebootAt || bus.control.busy()) {
+    if (ota.pending || rebootAt || bus.writing()) {
       http.send(409, "text/plain", "Wait for boot confirmation or command completion.");
       return;
     }
@@ -368,6 +456,10 @@ void setupWeb() {
         !next.read(d.as<JsonObject>())) {
       http.send(400, "text/plain",
                 "Check pin assignments, lengths, topic, port and interval.");
+      return;
+    }
+    if (next.outputsChanged(cfg) && !(commandWindow() && setupClient())) {
+      http.send(403,"text/plain","Open the maintenance AP with BOOT before enabling controls or changing their wiring or destination.");
       return;
     }
     // Never forward a saved password to a different network or broker.
@@ -389,6 +481,7 @@ void setupWeb() {
     if (!auth(true))
       return;
     bus.refresh();
+    bus.identifyBms = cfg.bms;
     http.send(200, "text/plain",
               "Reading product, firmware and daily records.");
   });
@@ -479,11 +572,17 @@ void setup() {
     WiFi.setHostname(node.c_str());
     WiFi.begin(cfg.ssid, cfg.wifiKey);
   }
+  bus.identifyBms = cfg.bms;
+  setupRelay();
   network();
   setupWeb();
   if (*cfg.host) {
     queueOut = xQueueCreate(5, sizeof(Message));
-    if (!queueOut ||
+    if (cfg.remote) {
+      queueIn = xQueueCreate(3,sizeof(Incoming));
+      replies = xQueueCreate(3,sizeof(Message));
+    }
+    if (!queueOut || (cfg.remote && (!queueIn || !replies)) ||
         xTaskCreate(publisher, "mqtt", 7168, nullptr, 1, nullptr) != pdPASS)
       brokerState = -9;
   }
@@ -499,7 +598,7 @@ void loop() {
     char c = Serial.read();
     if (c == '\r' || c == '\n') {
       if (input == "RESET-LOGIN") {
-        if (ota.pending || rebootAt || bus.control.busy())
+        if (ota.pending || rebootAt || bus.writing())
           Serial.println("Wait for boot confirmation or restart.");
         else if (!cfg.resetKey())
           Serial.println("NVS error. Login reset failed.");
@@ -512,8 +611,10 @@ void loop() {
     } else if (input.length() < 40)
       input += c;
   }
-  bus.tick(cfg.bms, commandWindow());
+  if (!ota.pending && cfg.relayMode && !relay.ready && !relay.drive) setupRelay();
+  bus.tick(cfg.bms, remote.pending ? (mqttWindow() && remote.session==sessions.load()) : commandWindow());
   network();
+  commandTick();
   publishTick();
   http.handleClient();
   ota.service((ap || WiFi.isConnected()) && ESP.getFreeHeap() > 30000 &&

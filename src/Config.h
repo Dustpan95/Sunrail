@@ -9,7 +9,20 @@ struct Config {
        host[81] = "", user[65] = "", secret[97] = "", topic[81] = "solar",
        admin[65] = "", apKey[64] = "";
   int port = 1883, period = 5, vrx = 16, vtx = 17, brx = 26, btx = 27;
-  bool bms = true;
+  bool bms = true, remote = false, veWrite = false, bmsWrite = false;
+  bool relayWrite = false, relayLow = false;
+  int relayPin = 25, relayMode = 0, pulseMs = 500;
+  char commandKey[65] = {};
+  bool outputsChanged(const Config &old) const {
+    return (remote && !old.remote) || (veWrite && !old.veWrite) ||
+      (bmsWrite && !old.bmsWrite) || (relayWrite && !old.relayWrite) ||
+      strcmp(commandKey, old.commandKey) ||
+      (relayMode && (relayMode!=old.relayMode || relayPin!=old.relayPin ||
+                     relayLow!=old.relayLow || pulseMs!=old.pulseMs)) ||
+      ((remote || bmsWrite) && (strcmp(host,old.host) || port!=old.port ||
+          strcmp(topic,old.topic) || strcmp(user,old.user) || bms!=old.bms ||
+          vrx!=old.vrx || vtx!=old.vtx || brx!=old.brx || btx!=old.btx));
+  }
   void write(JsonObject o, bool privateFields = false) const {
     o["name"] = name;
     o["ssid"] = ssid;
@@ -23,7 +36,17 @@ struct Config {
     o["brx"] = brx;
     o["btx"] = btx;
     o["bms"] = bms;
+    o["remote"] = remote;
+    o["veWrite"] = veWrite;
+    o["bmsWrite"] = bmsWrite;
+    o["relayWrite"] = relayWrite;
+    o["relayLow"] = relayLow;
+    o["relayPin"] = relayPin;
+    o["relayMode"] = relayMode;
+    o["pulseMs"] = pulseMs;
+    if (!privateFields) o["keySet"] = bool(*commandKey);
     if (privateFields) {
+      o["commandKey"] = commandKey;
       o["apKey"] = apKey;
       o["admin"] = admin;
       o["secret"] = secret;
@@ -70,14 +93,35 @@ struct Config {
     brx = o["brx"] | -1;
     btx = o["btx"] | -1;
     bms = o["bms"] | false;
-    int pins[] = {vrx, vtx, brx, btx};
-    for (int i = 0; i < 4; i++) {
+    if (!field(o, "commandKey", commandKey, true)) return false;
+    for (auto key : {"remote","veWrite","bmsWrite","relayWrite","relayLow","clearKey"})
+      if (o.containsKey(key) && !o[key].is<bool>()) return false;
+    for (auto key : {"relayMode","relayPin","pulseMs"})
+      if (o.containsKey(key) && !o[key].is<int>()) return false;
+    if (o["clearKey"] == true) commandKey[0]=0;
+    remote = o["remote"] | remote;
+    veWrite = o["veWrite"] | veWrite;
+    bmsWrite = o["bmsWrite"] | bmsWrite;
+    relayWrite = o["relayWrite"] | relayWrite;
+    relayLow = o["relayLow"] | relayLow;
+    relayMode = o["relayMode"] | relayMode;
+    relayPin = o["relayPin"] | relayPin;
+    pulseMs = o["pulseMs"] | pulseMs;
+    if (relayMode<0 || relayMode>2 || pulseMs<100 || pulseMs>5000 ||
+        (remote && (!*host || strlen(commandKey)<32)) ||
+        (bmsWrite && !bms) || (relayWrite && !relayMode) ||
+        (*commandKey && strlen(commandKey)<32)) return false;
+    for (auto k=commandKey; *k; ++k)
+      if (*k < 33 || *k > 126) return false;
+    int pins[] = {vrx, vtx, brx, btx, relayPin};
+    for (int i = 0; i < 5; i++) {
       bool safe = false;
       for (int x : {13, 14, 16, 17, 18, 19, 21, 22, 23, 25, 26, 27, 32, 33})
         if (pins[i] == x)
           safe = true;
       if (!safe)
         return false;
+      if (i==4 && !relayMode) continue;
       for (int j = 0; j < i; j++)
         if (pins[i] == pins[j])
           return false;
@@ -97,7 +141,7 @@ struct Config {
             !*before.secret || !*secret || strlen(edit["secret"] | ""));
   }
   bool store() const {
-    DynamicJsonDocument doc(2304);
+    DynamicJsonDocument doc(3072);
     write(doc.to<JsonObject>(), true);
     if (doc.overflowed() || !doc.is<JsonObject>())
       return false;
@@ -149,7 +193,7 @@ struct Config {
     nvs_close(h);
     if (!ok)
       return false;
-    DynamicJsonDocument doc(2304);
+    DynamicJsonDocument doc(3072);
     Config next;
     const char *record = json.get();
     if (deserializeJson(doc, record) || !next.read(doc.as<JsonObject>()))

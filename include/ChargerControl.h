@@ -6,7 +6,7 @@
 struct ChargerControl {
   enum Step { Idle, Identify, Ping, Mask, Mode, State, Fault, Reason, Write, Verify };
   Step step = Idle;
-  bool inFlight = false, written = false, enable = false;
+  bool verified = false, inFlight = false, written = false, enable = false;
   uint64_t started = 0, dispatched = 0;
   const char *status = "No command since startup.";
 
@@ -19,12 +19,13 @@ struct ChargerControl {
       return false;
     started = now;
     enable = on;
-    written = inFlight = false;
+    verified = written = inFlight = false;
     step = Identify;
     status = "Checking charger identity and permissions.";
     return true;
   }
-  void stop(const char *reason) {
+  void stop(const char *reason, bool success=false) {
+    verified = success;
     step = Idle;
     inFlight = false;
     status = reason;
@@ -105,7 +106,7 @@ struct ChargerControl {
         break;
       case Mode:
         if (value != 1 && value != 4) stop("Unrecognized device mode.");
-        else if (value == target) stop("Already in requested mode. No write.");
+        else if (value == target) stop("Already in requested mode. No write.",true);
         else step = State;
         break;
       case State:
@@ -132,7 +133,7 @@ struct ChargerControl {
       case Verify:
         if (value != target) stop("Readback mismatch. Check the charger.");
         else stop(enable ? "Verified enabled. Check charging stage."
-                         : "Verified disabled. Solar charging is off.");
+                         : "Verified disabled. Solar charging is off.",true);
         break;
       default: cancel();
       }
