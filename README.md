@@ -4,7 +4,7 @@
 
 An ESP32 gateway for Victron SmartSolar VE.Direct HEX and JBD / Overkill Solar battery telemetry. One board reads two UARTs, serves its own dashboard and publishes directly to MQTT over Wi-Fi.
 
-**v0.1.0 · bench candidate** — Compiled for ESP32-WROOM. Tested with simulated protocol frames and browser fixtures. Hardware validation is still required. This is a standalone replacement for an existing sketch. Verify pin assignments and MQTT consumers before upgrading.
+**v0.2.0 · bench candidate** — Compiled for ESP32-WROOM. Tested with simulated protocol frames and browser fixtures. Hardware validation is still required. This is a standalone replacement for an existing sketch. Verify pin assignments and MQTT consumers before upgrading.
 
 ![Sunrail dashboard showing simulated PV, charger and battery readings](docs/dashboard.jpg)
 
@@ -21,8 +21,12 @@ pio run -t upload
 pio device monitor -b 115200
 ```
 
-4. On first boot, USB prints a randomly generated **admin** login and a separate temporary Wi-Fi access point key. Connect to the printed network, open **http://192.168.4.1** and enter the admin login. Lost the first password? Send `RESET-LOGIN` with a newline over USB.
+4. On first boot, USB prints a randomly generated **admin** login and a separate persistent Wi-Fi access point key. Connect to the printed network, open **http://192.168.4.1** and enter the admin login. Lost the first password? Send `RESET-LOGIN` with a newline over USB.
 5. Set the station name, Wi-Fi, UART pins and broker in **Settings**. Save and reconnect at the printed IP or mDNS address. Leave the broker blank for local-only use. The console is compressed into flash at build time, with no filesystem upload, external scripts or cloud account.
+
+## Wi-Fi recovery and firmware updates
+
+After a single USB install, use **Settings → Scan Wi-Fi** or enter a hidden SSID. The password-protected setup network returns after 45 seconds offline. Hold BOOT for three seconds **after startup**, then release it to open a ten-minute maintenance network. Join it and use **Settings → Firmware & updates** to upload a trusted `Sunrail-WROOM.sru` over Wi-Fi. See [setup, updates and recovery](docs/Updates.md) before upgrading.
 
 ## What it reads
 
@@ -48,7 +52,7 @@ Use a trusted, isolated LAN. The web interface uses HTTP Basic authentication an
 
 ### Testing and contributing
 
-After `pio run`, execute `sh tools/test.sh` on a machine with a C++14 compiler. It runs the actual parser and scheduler against simulated UARTs. Optional browser smoke tests use `pip install playwright`, `playwright install chromium` and `python tests/dashboard.py`. Set CHROME_PATH for an existing Chromium binary.
+After `pio run`, execute `sh tools/test.sh` on a machine with a C++14 compiler and OpenSSL development headers. It packages the build, simulates 24 hours of UART traffic with outages and clock rollover, tests configuration persistence and exercises the OTA code with mock flash. Optional browser smoke tests use `pip install playwright`, `playwright install chromium` then `python tools/demo.py` and `python tests/dashboard.py`. Set CHROME_PATH for an existing Chromium binary.
 
 Before submitting a hardware report, include the board revision, product ID, firmware version and relevant register flags. Redact all identifiers and credentials. Start with an isolated bench supply and a backup. This independent project is not affiliated with Victron Energy, JBD or Overkill Solar.
 

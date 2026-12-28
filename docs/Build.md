@@ -1,6 +1,6 @@
 # Build list and commissioning
 
-Sunrail v0.1.0 · ESP32-WROOM-32 development board · SmartSolar MPPT 100/30 · optional JBD UART BMS
+Sunrail v0.2.0 · ESP32-WROOM-32 development board · SmartSolar MPPT 100/30 · optional JBD UART BMS
 
 This is a read-only monitoring device. Keep all charger, BMS, fuse and disconnect protections independent of the ESP32. First test with the two data cables unplugged. Back up the existing application and flash before replacing firmware. Do not publish a board backup because it can contain credentials.
 
@@ -43,9 +43,9 @@ Place C1 across pins 1–4, C2 across 8–5 and the 10 kΩ from pin 3 to pin 1 o
 ## First start
 
 1. With both serial harnesses disconnected, back up the working ESP32. Check the actual flash size with esptool. For a verified 4 MB board using esptool 4, one example is `python -m esptool --chip esp32 --port PORT read_flash 0 0x400000 original.bin`. Save privately. Keep your source and broker mapping as well.
-2. Install PlatformIO and follow the README. Open the 115200 baud serial monitor. On first boot, record the randomly generated admin password and separate setup network password. If the first message was missed, send `RESET-LOGIN` followed by a newline over USB. It prints a fresh login and restarts. The access point key changes on restart.
-3. Join the printed sunrail network. Open **http://192.168.4.1** with username **admin**. Enter the Wi-Fi details, MQTT host, topic and port. For an initial controller-only test, disable BMS polling. Choose four distinct GPIOs even when BMS polling is off. Configure the exact pins before connecting a prewired board. Saving restarts the gateway.
-4. Find the LAN address in the serial monitor or DHCP leases. Try the printed mDNS address. If station Wi-Fi stays down for 45 seconds the setup AP reappears with a new key printed over USB. It turns off after reconnect. HTTP Basic and MQTT are unencrypted, so restrict access to a trusted network.
+2. Install PlatformIO and follow the README. Open the 115200 baud serial monitor. On first boot, record the randomly generated admin password and separate setup network password. If the first message was missed, send `RESET-LOGIN` followed by a newline over USB. This rotates both passwords and restarts. Record both keys. They survive normal restarts.
+3. Join the printed sunrail network. Open **http://192.168.4.1** with username **admin**. Select **Scan Wi-Fi** or enter the Wi-Fi details manually, MQTT host, topic and port. For an initial controller-only test, disable BMS polling. Choose four distinct GPIOs even when BMS polling is off. Configure the exact pins before connecting a prewired board. Saving restarts the gateway.
+4. Find the LAN address in the serial monitor or DHCP leases. Try the printed mDNS address. If station Wi-Fi stays down for 45 seconds the setup AP reappears with the saved setup key. It turns off after reconnect. HTTP Basic and MQTT are unencrypted, so restrict access to a trusted network.
 5. With power isolated, install the verified interface. Set the controller's VE.Direct TX to normal communication and RX to normal serial operation. Do not override an existing hardware interlock or remote-off input. The VE.Direct port must be free. Restore power using the controller manual.
 6. Expect a live reading within several seconds and allow up to a minute for background records. Compare PV voltage, PV power and output current with VictronConnect. Confirm only one client is transmitting on each serial bus.
 7. Reconnect the verified BMS interface with power removed and enable it. Compare pack voltage, temperature, individual cells, net current sign and protection flags with the BMS display. Verify the sign under both load and charge.

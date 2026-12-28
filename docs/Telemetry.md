@@ -1,4 +1,4 @@
-# Telemetry contract · v0.1.0
+# Telemetry contract · v0.2.0
 
 Use a unique base topic per gateway. The default is `solar`. All data messages are non-retained QoS 0. The status marker is retained, with a QoS 1 Last Will. A successful local send does not prove that a subscriber received the message. Expire data at the consumer after at least three publish periods and check each payload's quality. Broker reconnect triggers another history pass. There is no persistent real-time queue.
 
@@ -41,3 +41,5 @@ All routes require the device login. The dashboard does not need an Internet con
 Register flags are −1 waiting, −2 no value or wrong width, −3 timeout, 0 accepted, 1 unknown ID, 2 unsupported, and 4 parameter error or empty day. Check value age as well. Positive flags on optional registers are expected on some versions.
 
 POST requests require the custom header `X-Sunrail: 1`. Use the dashboard to submit a complete configuration to /api/config (restart required) or request a fresh history pass via /api/rescan. Blank passwords keep the stored value unless the matching clear checkbox is selected. No endpoint accepts arbitrary serial commands.
+
+POST /api/scan starts or polls a Wi-Fi scan (202 while pending, then up to 24 SSIDs with RSSI and open status). POST /api/restart restarts without saving. POST /api/ota accepts the multipart field `firmware` only from the authenticated, physically armed maintenance AP. See [Updates](Updates.md). Firmware diagnostics include version, slot, image_bytes, slot_bytes, pending, maintenance and ota_open.

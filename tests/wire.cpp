@@ -32,6 +32,39 @@ string battery(uint8_t cmd, std::vector<uint8_t> p) {
   s += char(0x77);
   return s;
 }
+#include <map>
+void soak(const string &basic) {
+  Serial1 = Serial2 = FakePort{};
+  clockMs = UINT32_MAX - 3600000u;
+  Acquisition a;
+  std::map<uint16_t, string> replies;
+  replies[1] = ":5000050\n";
+  replies[4] = ":10000000054\n";
+  for (auto r : regs)
+    replies[r.id] = response(r.id, std::vector<uint8_t>(r.width, 1));
+  for (int i = 0x104f; i <= 0x106e; ++i)
+    replies[i] = response(i, std::vector<uint8_t>(34));
+  auto cells = battery(4, {13, 8, 13, 9, 13, 7, 13, 8});
+  int outages = 0;
+  for (uint32_t t = 0; t < 86400000u; t += 70) {
+    clockMs += 70;
+    a.tick(true);
+    uint32_t phase = t % 3600000;
+    if (phase >= 60000 && phase < 72000) {
+      if (phase >= 71000) assert(!a.veOK() && !a.bmsOK());
+      if (phase < 60070) ++outages;
+      continue;
+    }
+    if (a.waiting) Serial2.input(replies.at(a.waiting));
+    if (a.bCmd) Serial1.input(a.bCmd == 3 ? basic : cells);
+    if (phase >= 80000) assert(a.veOK() && a.bmsOK());
+  }
+  assert(outages == 24 && a.ve.frames > 1100000 && a.jbd.frames > 120000);
+  assert(a.ve.timeouts > 24 && a.jbd.timeouts > 24 && !a.ve.bad && !a.jbd.bad);
+  assert(a.days[30].valid && a.bmsOK() && a.veOK());
+  std::cout << "24 simulated hours, 24 outages and millis rollover: "
+            << a.ve.frames << " VE.Direct and " << a.jbd.frames << " JBD frames.\n";
+}
 int main() {
   char request[12];
   get(request, 0x0fff);
@@ -133,6 +166,7 @@ int main() {
     uint16_t q = a.nextId();
     assert(q != 0x1030);
   }
+  soak(valid);
   std::cout << "VE.Direct and JBD tests passed. " << NR
             << " scalar register definitions.\n";
 }

@@ -1329,6 +1329,8 @@
           line("IP address", esc(d.ip)) +
           line("Wi-Fi signal", fmt(d.rssi, 0) + " dBm") +
           line("Uptime", fmt(d.uptime / 3600, 2) + " h") +
+          line("Largest free block", fmt(d.largest_block / 1024, 1) + " KiB") +
+          line("Minimum heap", fmt(d.min_heap / 1024, 1) + " KiB") +
           line("Free heap", fmt(d.free / 1024, 1) + " KiB") +
           line("MQTT sends / drops", (d.sent ?? 0) + " / " + (d.drops ?? 0)) +
           '</div><div class="box"><h2>SmartSolar</h2>' +
@@ -1373,6 +1375,146 @@
         );
       }
       const pins = [13, 14, 16, 17, 18, 19, 21, 22, 23, 25, 26, 27, 32, 33];
+      let flashing = false,
+        initial = true;
+      function firmwareUI() {
+        const d = data.d,
+          wrap = $("#fw");
+        if (!wrap) return;
+        wrap.innerHTML =
+          '<div class="row"><h2>Firmware & updates</h2>' +
+          tag(
+            d.pending
+              ? "Confirming boot"
+              : d.ota_open
+                ? "Maintenance open"
+                : "Update locked",
+            !d.ota_open,
+          ) +
+          "</div>" +
+          line(
+            "Installed",
+            esc(d.version || "—") + " · " + esc(d.slot || "—"),
+          ) +
+          line(
+            "Application / slot",
+            fmt(d.image_bytes / 1024, 0) +
+              " / " +
+              fmt(d.slot_bytes / 1024, 0) +
+              " KiB",
+          ) +
+          '<p class="mt">After startup, hold BOOT for three seconds, then release it. Join the Sunrail access point and open 192.168.4.1. Updates stay unlocked there for ten minutes. Use only a trusted Sunrail WROOM .sru package. The digest checks corruption, not authorship.</p>' +
+          (demo
+            ? '<p class="notice warn mt">Preview only. No firmware can be uploaded here.</p>'
+            : d.ota_open
+              ? '<div class="actions"><input type="file" id="image" accept=".sru"><button type="button" id="install" class="primary">Verify and install</button><progress id="progress" max="100" value="0"></progress></div><p id="updateMsg" role="status"></p>'
+              : "") +
+          (!demo
+            ? '<button class="mt" id="restart">Restart gateway</button>'
+            : "");
+        if ($("#restart"))
+          $("#restart").onclick = async () => {
+            if (
+              !flashing &&
+              confirm("Restart the gateway without changing settings?")
+            )
+              try {
+                toast(await api("restart", {}));
+              } catch (e) {
+                toast(e.message);
+              }
+          };
+        if (!$("#install")) return;
+        $("#install").onclick = async () => {
+          let file = $("#image").files[0];
+          if (
+            !file ||
+            !file.name.endsWith(".sru") ||
+            file.size < 65584 ||
+            file.size > d.slot_bytes + 48
+          )
+            return toast("Select a valid .sru package within the slot size.");
+          if (
+            !confirm(
+              "Write " +
+                file.name +
+                " to the inactive application slot and restart? Keep power connected.",
+            )
+          )
+            return;
+          let body = new FormData();
+          body.append("firmware", file);
+          let xhr = new XMLHttpRequest();
+          xhr.open("POST", "/api/ota");
+          xhr.setRequestHeader("X-Sunrail", "1");
+          xhr.timeout = 180000;
+          let msg = $("#updateMsg"),
+            progress = $("#progress");
+          flashing = true;
+          document
+            .querySelectorAll("button")
+            .forEach((b) => (b.disabled = true));
+          msg.textContent = "Uploading…";
+          xhr.upload.onprogress = (e) => {
+            if (e.lengthComputable) progress.value = (100 * e.loaded) / e.total;
+          };
+          xhr.onloadend = () => {
+            flashing = false;
+            document
+              .querySelectorAll("button")
+              .forEach((b) => (b.disabled = false));
+            msg.textContent =
+              xhr.responseText ||
+              "Connection lost. Verify the active version before retrying.";
+            if (xhr.status === 200)
+              toast("Restarting. Rejoin your regular Wi-Fi network.");
+          };
+          xhr.send(body);
+        };
+      }
+      async function networks() {
+        const btn = $("#discover"),
+          list = $("#nearby");
+        btn.disabled = true;
+        btn.textContent = "Scanning…";
+        try {
+          let nets;
+          if (demo)
+            nets = [
+              { ssid: "Workshop", rssi: -48 },
+              { ssid: "Barn", rssi: -72 },
+            ];
+          else
+            for (let i = 0; i < 18; i++) {
+              let result = JSON.parse(await api("scan", {}));
+              if (result.networks) {
+                nets = result.networks;
+                break;
+              }
+              await new Promise((done) => setTimeout(done, 600));
+            }
+          list.replaceChildren(new Option("Choose a 2.4 GHz network", ""));
+          for (let n of nets || [])
+            if (n.ssid)
+              list.add(
+                new Option(
+                  n.ssid + " · " + n.rssi + " dBm" + (n.open ? " · Open" : ""),
+                  n.ssid,
+                ),
+              );
+          list.hidden = list.length < 2;
+          if (list.hidden)
+            toast("No visible networks. Enter the SSID manually.");
+          list.onchange = () => {
+            if (list.value) $("form").elements.ssid.value = list.value;
+          };
+        } catch (e) {
+          toast(e.message);
+        } finally {
+          btn.disabled = false;
+          btn.textContent = "Scan Wi-Fi";
+        }
+      }
       function settings() {
         function field(label, key, max = 64, type = "text", min = 1) {
           let value = esc(C[key]),
@@ -1433,6 +1575,8 @@
             64,
             "password",
           ) +
+          field("New setup AP key · 12+ characters", "apKey", 63, "password") +
+          '<div class="flex"><button type="button" id="discover">Scan Wi-Fi</button><select style="min-width:0;max-width:65%" id="nearby" aria-label="Nearby networks" hidden></select></div>' +
           field("Wi-Fi SSID · 2.4 GHz", "ssid", 32) +
           field("Wi-Fi password", "wifiKey", 63, "password") +
           field("Clear stored Wi-Fi password", "clearWifi", 0, "checkbox") +
@@ -1452,11 +1596,14 @@
           field("Enable BMS polling", "bms", 0, "checkbox") +
           '</div></div><div class="actions"><button class="primary" type="submit">' +
           (demo ? "Apply to demo" : "Save and restart") +
-          '</button><button type="button" id="cancel">Discard changes</button></div></form>';
+          '</button><button type="button" id="cancel">Discard changes</button></div></form><div id="fw" class="box mt"></div>';
         let f = $("form");
+        $("#discover").onclick = networks;
+        firmwareUI();
         if (demo) {
           for (let k of [
             "ssid",
+            "apKey",
             "user",
             "secret",
             "admin",
@@ -1497,10 +1644,13 @@
           )
             return toast("Check station name, host and topic.");
           if (
+            (a.apKey && a.apKey.length < 12) ||
             (a.admin && a.admin.length < 12) ||
             (a.wifiKey && a.wifiKey.length < 8)
           )
-            return toast("Admin needs 12 characters and Wi-Fi needs 8.");
+            return toast(
+              "Admin and setup AP keys need 12 characters. Wi-Fi needs 8.",
+            );
           if (
             !demo &&
             !confirm(
@@ -1622,6 +1772,10 @@
           d: {
             name: mock.name,
             node: "sunrail-demo",
+            version: "0.2.0",
+            slot: "app0",
+            slot_bytes: 1310720,
+            image_bytes: 894976,
             ip: "192.0.2.50",
             wifi: true,
             rssi: -57,
@@ -1649,8 +1803,15 @@
         if (demo) {
           if (body) {
             if (path === "config") {
-              let { wifiKey, admin, secret, clearSecret, clearWifi, ...rest } =
-                body;
+              let {
+                wifiKey,
+                admin,
+                apKey,
+                secret,
+                clearSecret,
+                clearWifi,
+                ...rest
+              } = body;
               mock = rest;
               data = fixture(count());
               C = rest;
@@ -1755,7 +1916,7 @@
         $("#side").innerHTML =
           "<b>" +
           esc(d.node || "Sunrail") +
-          "</b><br>ESP32-WROOM · v0.1.0<br>" +
+          "</b><br>ESP32-WROOM · v0.2.0<br>" +
           dot(!offline && v.ok) +
           (demo
             ? "Simulation"
@@ -1764,20 +1925,23 @@
               : v.ok
                 ? "Receiving data"
                 : "Waiting for MPPT");
-        let msg = offline
-          ? "Gateway unreachable. Live values are hidden."
-          : d.ap
-            ? "Setup network active. Configure Wi-Fi in Settings."
-            : !v.ok
-              ? "Waiting for VE.Direct data. Open Diagnostics to check the serial link."
-              : v.error
-                ? "Charger fault " +
-                  v.error +
-                  " · " +
-                  (issues[v.error] || "Check Diagnostics")
-                : b.protect
-                  ? "BMS protection active. Review the Battery tab."
-                  : "";
+        let msg =
+          d.maintenance && !offline
+            ? "Maintenance network active. Release BOOT. See Firmware & updates in Settings."
+            : offline
+              ? "Gateway unreachable. Live values are hidden."
+              : d.ap
+                ? "Setup network active. Configure Wi-Fi in Settings."
+                : !v.ok
+                  ? "Waiting for VE.Direct data. Open Diagnostics to check the serial link."
+                  : v.error
+                    ? "Charger fault " +
+                      v.error +
+                      " · " +
+                      (issues[v.error] || "Check Diagnostics")
+                    : b.protect
+                      ? "BMS protection active. Review the Battery tab."
+                      : "";
         $("#alert").innerHTML = msg
           ? '<div class="notice warn">' + msg + "</div>"
           : "";
@@ -1786,10 +1950,20 @@
         if (page === 3) troubleshooting(v, b, d);
       }
       async function tick() {
-        if (busy) return;
+        if (busy || flashing) return;
         busy = true;
         try {
+          let old = data.d;
           data = await api("live");
+          if (initial && data.d.ap) go(4);
+          initial = false;
+          if (
+            page === 4 &&
+            (old.pending !== data.d.pending ||
+              old.ota_open !== data.d.ota_open ||
+              old.slot !== data.d.slot)
+          )
+            firmwareUI();
           offline = false;
         } catch {
           offline = true;
@@ -1890,7 +2064,7 @@
       tick();
       setInterval(tick, 2000);
       setInterval(() => {
-        if (page === 2 || page === 3) extra();
+        if (!flashing && (page === 2 || page === 3)) extra();
       }, 8000);
       window.onresize = chart;
     </script>

@@ -3,5 +3,8 @@ set -eu
 cd "$(dirname "$0")/.."
 out=$(mktemp)
 trap 'rm -f "$out"' EXIT
-c++ -Wall -Wextra -std=c++14 -Itests/stubs -Iinclude -Isrc -I.pio/libdeps/esp32dev/ArduinoJson/src tests/wire.cpp -o "$out"
-"$out"
+python3 tools/package.py
+for test in wire config ota; do
+ c++ -O2 -std=c++14 -Wall -Wextra ${TEST_CXXFLAGS:-} -Itests/stubs -Iinclude -Isrc -I.pio/libdeps/esp32dev/ArduinoJson/src "tests/$test.cpp" -o "$out" -lcrypto
+ "$out"
+done

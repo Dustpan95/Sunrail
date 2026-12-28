@@ -5,7 +5,7 @@
 struct Config {
   char name[33] = "Solar station", ssid[33] = "", wifiKey[64] = "",
        host[81] = "", user[65] = "", secret[97] = "", topic[81] = "solar",
-       admin[65] = "";
+       admin[65] = "", apKey[64] = "";
   int port = 1883, period = 5, vrx = 16, vtx = 17, brx = 26, btx = 27;
   bool bms = true;
   void write(JsonObject o, bool privateFields = false) const {
@@ -22,6 +22,7 @@ struct Config {
     o["btx"] = btx;
     o["bms"] = bms;
     if (privateFields) {
+      o["apKey"] = apKey;
       o["admin"] = admin;
       o["secret"] = secret;
       o["wifiKey"] = wifiKey;
@@ -48,12 +49,15 @@ struct Config {
     if (!field(o, "name", name) || !field(o, "ssid", ssid) ||
         !field(o, "host", host) || !field(o, "user", user) ||
         !field(o, "topic", topic) || !field(o, "wifiKey", wifiKey, true) ||
-        !field(o, "admin", admin, true) || !field(o, "secret", secret, true))
+        !field(o, "apKey", apKey, true) || !field(o, "admin", admin, true) ||
+        !field(o, "secret", secret, true))
       return false;
     if (o["clearSecret"] == true)
       secret[0] = 0;
     if (o["clearWifi"] == true)
       wifiKey[0] = 0;
+    if (!o["bms"].is<bool>())
+      return false;
     port = o["port"] | 0;
     period = o["period"] | 0;
     vrx = o["vrx"] | -1;
@@ -77,6 +81,7 @@ struct Config {
            topic[strlen(topic) - 1] != '/' && !strpbrk(topic, "+# ") &&
            !strpbrk(host, " /:") && port > 0 && port < 65536 && period >= 1 &&
            period <= 300 && strlen(admin) >= 12 &&
+           (!*apKey || strlen(apKey) >= 12) &&
            (!*wifiKey || strlen(wifiKey) >= 8);
   }
   bool store() {
@@ -92,7 +97,13 @@ struct Config {
     pref.end();
     return ok;
   }
+  void newAccessKey() {
+    snprintf(apKey, sizeof apKey, "%08lx%08lx", (unsigned long)esp_random(),
+             (unsigned long)esp_random());
+    Serial.printf("Save setup Wi-Fi key: %s\n", apKey);
+  }
   void resetKey() {
+    newAccessKey();
     snprintf(admin, sizeof admin, "%08lx%08lx", (unsigned long)esp_random(),
              (unsigned long)esp_random());
     if (store())
@@ -109,6 +120,9 @@ struct Config {
     if (deserializeJson(doc, json) || !read(doc.as<JsonObject>())) {
       *this = Config();
       resetKey();
+    } else if (!*apKey) {
+      newAccessKey();
+      store();
     }
   }
 };

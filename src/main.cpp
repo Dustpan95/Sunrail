@@ -1,8 +1,10 @@
-#include <Arduino.h>
 #include "Acquisition.h"
 #include "Config.h"
 #include "Dashboard.h"
+#include "Firmware.h"
+#include <Arduino.h>
 #include <ArduinoJson.h>
+#include <DNSServer.h>
 #include <ESPmDNS.h>
 #include <PubSubClient.h>
 #include <WebServer.h>
@@ -14,7 +16,16 @@ Config cfg;
 WebServer http(80);
 String node;
 uint32_t rebootAt = 0;
-bool ap = false;
+bool ap = false, maintenance = false;
+uint32_t openedAt = 0;
+DNSServer dns;
+Firmware ota;
+bool canUpload() {
+  return ap && sunrail::openWindow(maintenance, millis(), openedAt) &&
+         !ota.pending && !rebootAt;
+}
+bool setupClient() { return ap && http.client().localIP() == WiFi.softAPIP(); }
+
 struct Message {
   char suffix[32], data[2560];
 };
@@ -89,6 +100,19 @@ void diag(JsonObject o) {
                                : WiFi.softAPIP().toString();
   o["wifi"] = WiFi.isConnected();
   o["ap"] = ap;
+  o["maintenance"] = maintenance;
+  o["ota_open"] = canUpload();
+  o["pending"] = ota.pending;
+  o["version"] = "0.2.0";
+  o["slot"] = esp_ota_get_running_partition()->label;
+  auto next = esp_ota_get_next_update_partition(nullptr);
+  if (next)
+    o["slot_bytes"] = next->size;
+  static const size_t imageBytes = ESP.getSketchSize();
+  o["image_bytes"] = imageBytes;
+  o["min_heap"] = ESP.getMinFreeHeap();
+  o["largest_block"] = ESP.getMaxAllocHeap();
+  o["stack_free"] = uxTaskGetStackHighWaterMark(nullptr);
   if (WiFi.isConnected())
     o["rssi"] = WiFi.RSSI();
   o["mqtt"] = connected.load();
@@ -182,10 +206,105 @@ void respond(JsonDocument &d) {
   serializeJson(d, data);
   http.send(200, "application/json", data);
 }
+// A single synchronous HTTP client owns each multipart upload. Gate before
+// touching flash, and recheck permissions before selecting the next slot.
+void uploadPart() {
+  auto &part = http.upload();
+  if (part.status == UPLOAD_FILE_START) {
+    if (!canUpload() || !setupClient() || http.header("X-Sunrail") != "1" ||
+        !http.authenticate("admin", cfg.admin) || part.name != "firmware" ||
+        !part.filename.endsWith(".sru")) {
+      ota.abort("Maintenance AP, login and .sru required.");
+      return;
+    }
+    ota.begin();
+  } else if (part.status == UPLOAD_FILE_ABORTED)
+    ota.abort("Upload cancelled.");
+  else if (!canUpload())
+    ota.abort("Window closed.");
+  else if (part.status == UPLOAD_FILE_WRITE) {
+    ota.write(part.buf, part.currentSize);
+    bus.tick(cfg.bms);
+  } else if (part.status == UPLOAD_FILE_END)
+    ota.finish();
+}
+void endUpload() {
+  if (!auth(true)) {
+    ota.abort("Login required.");
+    return;
+  }
+  if (!canUpload() || !setupClient()) {
+    ota.abort("Update locked.");
+    http.send(403, "text/plain", "Use the maintenance access point.");
+    return;
+  }
+  if (!ota.commit()) {
+    http.send(400, "text/plain", ota.error ? ota.error : "No valid image.");
+    return;
+  }
+  http.send(200, "text/plain", "Verified. Restarting on the new slot.");
+  rebootAt = millis();
+}
+void scan() {
+  if (!auth(true))
+    return;
+  static bool running = false;
+  int n = WiFi.scanComplete();
+  if (n == WIFI_SCAN_RUNNING) {
+    http.send(202, "application/json", "{}");
+    return;
+  }
+  if (!running) {
+    WiFi.scanDelete();
+    if (WiFi.scanNetworks(true, false, false, 140) == WIFI_SCAN_FAILED) {
+      http.send(503, "text/plain", "Scan failed. Enter the SSID manually.");
+      return;
+    }
+    running = true;
+    http.send(202, "application/json", "{}");
+    return;
+  }
+  running = false;
+  DynamicJsonDocument d(4096);
+  auto list = d.createNestedArray("networks");
+  for (int i = 0; i < n && i < 24; i++) {
+    auto row = list.createNestedObject();
+    row["ssid"] = WiFi.SSID(i);
+    row["rssi"] = WiFi.RSSI(i);
+    row["open"] = WiFi.encryptionType(i) == WIFI_AUTH_OPEN;
+  }
+  WiFi.scanDelete();
+  respond(d);
+}
 void setupWeb() {
   const char *fields[] = {"X-Sunrail"};
   http.collectHeaders(fields, 1);
+  http.on("/api/ota", HTTP_POST, endUpload, uploadPart);
+  http.on("/api/scan", HTTP_POST, scan);
+  http.on("/api/restart", HTTP_POST, [] {
+    if (!auth(true))
+      return;
+    if (ota.pending) {
+      http.send(409, "text/plain", "Waiting for boot confirmation.");
+      return;
+    }
+    http.send(200, "text/plain", "Restarting.");
+    rebootAt = millis();
+  });
+  http.onNotFound([] {
+    if (setupClient()) {
+      http.sendHeader("Location", "http://192.168.4.1/");
+      http.send(302, "text/plain", "Open http://192.168.4.1/");
+    } else
+      http.send(404, "text/plain", "Unknown route");
+  });
   http.on("/", HTTP_GET, [] {
+    if (setupClient() && http.hostHeader() != "192.168.4.1" &&
+        http.hostHeader() != "192.168.4.1:80") {
+      http.sendHeader("Location", "http://192.168.4.1/");
+      http.send(302, "text/plain", "Open setup");
+      return;
+    }
     if (!auth())
       return;
     http.sendHeader("Content-Encoding", "gzip");
@@ -242,6 +361,10 @@ void setupWeb() {
   http.on("/api/config", HTTP_POST, [] {
     if (!auth(true))
       return;
+    if (ota.pending || rebootAt) {
+      http.send(409, "text/plain", "Wait for boot confirmation.");
+      return;
+    }
     DynamicJsonDocument d(3072);
     Config next = cfg;
     if (http.arg("plain").length() > 2048 ||
@@ -251,6 +374,17 @@ void setupWeb() {
                 "Check pin assignments, lengths, topic, port and interval.");
       return;
     }
+    // Never forward a saved password to a different network or broker.
+    if ((strcmp(cfg.ssid, next.ssid) && *cfg.wifiKey &&
+         !d["clearWifi"].as<bool>() && !strlen(d["wifiKey"] | "")) ||
+        (strcmp(cfg.host, next.host) && *next.host && *cfg.secret &&
+         !d["clearSecret"].as<bool>() && !strlen(d["secret"] | ""))) {
+      http.send(400, "text/plain",
+                "New destination. Re-enter its password or choose clear.");
+      return;
+    }
+    if (!*next.host)
+      next.secret[0] = 0;
     if (!next.store()) {
       http.send(500, "text/plain", "Flash write failed");
       return;
@@ -268,21 +402,50 @@ void setupWeb() {
   http.begin();
 }
 void fallback() {
-  char key[20];
-  snprintf(key, sizeof key, "%08lx%08lx", (unsigned long)esp_random(),
-           (unsigned long)esp_random());
   WiFi.mode(WIFI_AP_STA);
-  ap = WiFi.softAP(node.c_str(), key);
-  if (ap)
-    Serial.printf("Setup network %s / %s at http://192.168.4.1\n", node.c_str(),
-                  key);
+  ap = WiFi.softAP(node.c_str(), cfg.apKey);
+  if (ap) {
+    dns.setTTL(0);
+    dns.start(53, "*", WiFi.softAPIP());
+    Serial.printf("Setup network %s at http://192.168.4.1/\n", node.c_str());
+  }
+}
+void button() {
+  static uint32_t pressed = 0;
+  static bool held = false;
+  if (digitalRead(0)) {
+    pressed = 0;
+    held = false;
+    return;
+  }
+  if (!pressed)
+    pressed = millis();
+  if (!held && millis() - pressed >= 3000 && !ota.pending) {
+    held = true;
+    maintenance = true;
+    openedAt = millis();
+    WiFi.setAutoReconnect(false);
+    WiFi.disconnect(false, false);
+    if (!ap)
+      fallback();
+    Serial.println("Maintenance AP open for 10 minutes. Release BOOT.");
+  }
 }
 void network() {
   static uint32_t down = 0, attempt = 0;
   static bool up = false;
+  button();
+  if (ap)
+    dns.processNextRequest();
+  if (maintenance) {
+    if (!sunrail::openWindow(true, millis(), openedAt) && digitalRead(0))
+      ESP.restart();
+    return;
+  }
   if (WiFi.isConnected()) {
     if (!up) {
       if (ap) {
+        dns.stop();
         WiFi.softAPdisconnect(true);
         ap = false;
       }
@@ -309,6 +472,8 @@ void network() {
 void setup() {
   Serial.begin(115200);
   delay(900);
+  pinMode(0, INPUT_PULLUP);
+  ota.boot();
   WiFi.persistent(false);
   WiFi.mode(WIFI_STA);
   cfg.load();
@@ -351,7 +516,9 @@ void loop() {
   network();
   publishTick();
   http.handleClient();
-  if (rebootAt && millis() - rebootAt > 1200)
+  ota.service((ap || WiFi.isConnected()) && ESP.getFreeHeap() > 30000 &&
+              brokerState.load() != -9);
+  if (rebootAt && millis() - rebootAt > 1200 && digitalRead(0))
     ESP.restart();
   delay(1);
 }
