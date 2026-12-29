@@ -22,6 +22,29 @@ int main() {
     return t.read(d.as<JsonObject>());
   };
   assert(ok());
+  assert(d["inverterEfficiency"] == 90);
+  d.remove("inverterEfficiency");
+  Config legacy = c;
+  assert(legacy.read(d.as<JsonObject>()) && legacy.inverterEfficiency == 90);
+  for (int x : {-1, 0, 101}) { d["inverterEfficiency"] = x; assert(!ok()); }
+  d["inverterEfficiency"] = 80.5; assert(!ok());
+  d["inverterEfficiency"] = "90"; assert(!ok());
+  d["inverterEfficiency"] = true; assert(!ok());
+  d["inverterEfficiency"] = 1; assert(ok());
+  d["inverterEfficiency"] = 100; assert(ok());
+  d["inverterEfficiency"] = 87;
+  assert(d["sunday"]==true && d["timeZone"]==0 && d["ntp"]=="pool.ntp.org");
+  for (auto s : {"","a b","https://bad","bad:123","no..host"}) {
+    d["ntp"]=s;
+    assert(!ok());
+  }
+  d["ntp"]="192.0.2.1"; assert(ok());
+  d["ntp"]="time.example";
+  d["timeZone"]=zoneCount; assert(!ok());
+  d["timeZone"]=7;
+  d["sunday"]="true"; assert(!ok());
+  d["sunday"]=false;
+  assert(ok());
   for (int x : {0, 1, 3, 6, 7, 8, 9, 10, 11, 12, 17, 26, 27, 34, 99}) {
     d["vrx"] = x;
     assert(!ok());
@@ -43,6 +66,7 @@ int main() {
   assert(c.read(d.as<JsonObject>()) && c.store());
   Config reboot;
   assert(reboot.load(true) && writes == 2);
+  assert(reboot.inverterEfficiency == 87 && reboot.timeZone==7 && !reboot.sunday && String(reboot.ntp)=="time.example");
   assert(!reboot.bms && reboot.vrx == 32 && reboot.period == 1 &&
          String(reboot.topic) == "shed/power");
   assert(String(reboot.admin) == "example-value-test" &&
@@ -140,6 +164,7 @@ int main() {
     memset(s, value, sizeof(s) - 1);
     s[sizeof(s) - 1] = 0;
   };
+  fill(full.ntp, 'x');
   fill(full.ssid, '"');
   fill(full.wifiKey, '"');
   fill(full.commandKey, 'x');

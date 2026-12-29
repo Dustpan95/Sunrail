@@ -1,4 +1,4 @@
-# Telemetry contract · v0.4.0
+# Telemetry contract · v0.5.0
 
 See [signed commands and response topics](MQTT-Control.md) for optional control. Use a unique base topic per gateway. The default is `solar`. All data messages are non-retained QoS 0. The status marker is retained, with a QoS 1 Last Will. A successful local send does not prove that a subscriber received the message. Expire data at the consumer after at least three publish periods and check each payload's quality. Broker reconnect immediately schedules current live data and diagnostics, followed by a history pass. There is no persistent real-time queue.
 
@@ -10,6 +10,7 @@ If either serial link expires, its live topic continues to report `ok: false` wh
 |---|---|---|
 | availability | On broker connect or unexpected disconnect | Plain text online or offline for the gateway |
 | victron/live | 1–300 seconds, default 5 | Live values, controller parameters, output and load estimates, quality |
+| energy | Same, with BMS polling enabled | Calculated watts, inverter efficiency, time quality and five energy periods |
 | bms/live | Same, when enabled | Pack and cells, net current positive for charging |
 | diagnostics | 30 seconds | Wi-Fi, broker, heap, uptime, product, last errors, VE and JBD counts |
 | victron/total | 30 seconds when cached | Lifetime and resettable counters, extrema and fault list |
@@ -31,13 +32,39 @@ mosquitto_sub -h BROKER -t 'solar/#' -v
 - JBD data uses basic status (03) and cell list (04). Cell values are millivolts. `fets` bits 0 and 1 report charge and discharge enables. `protect` and `balance` are raw masks. Verify your BMS revision before relying on decoded labels.
 - History is cached in volatile memory. The controller sequence wraps at 365. Day 00 is today at the last successful read. Never use offset or sequence alone as a permanent date key. The daily record includes Wh, peak W, min/max battery V, maximum PV V and charge A, charge-stage minutes, and four error slots. Capture time and controller rollover matter when backfilling. Check history_age_s before using cached values. No per-second backfill is possible.
 
+## Energy totals
+
+Subscribe to `solar/energy` (or `<base>/energy`) for a complete snapshot. The same object is available under `energy` in `GET /api/live` and dashboard JSON exports. The broker interval controls publishing only. Do not sum consecutive snapshots.
+
+| Field | Meaning |
+|---|---|
+| `load_ok` | Fresh charger output and BMS samples paired within 2.5 seconds |
+| `load_w` | Original signed estimate, omitted when unavailable |
+| `dc_load_w` | Nonnegative DC demand in watts |
+| `solar_direct_w` | Smaller of DC demand and solar supplied to the bus, in watts |
+| `inverter_eff_pct`, `ac_est_w` | Configured whole percent and DC demand scaled by that efficiency |
+| `clock_ok`, `recording`, `storage_error` | Usable clock, active paired sampling and last checkpoint error |
+| `utc`, `local_time`, `zone`, `zone_id`, `week_start` | Unix seconds, device local display time, POSIX rule, settings index and first weekday |
+| `last_60m`, `today`, `yesterday`, `week`, `month` | Each period is a JSON object or null when no intervals were measured. Periods and timestamps are omitted while the clock is invalid. |
+
+Each period contains `dc_wh`, `ac_est_wh`, `solar_bus_wh`, `solar_direct_wh`, `solar_self_pct` and `metered_s`. Self-consumption here is **immediate** solar use as a percentage of available charger output during the same metered intervals. It excludes energy sent to storage, even if discharged later. With zero generation this percentage is null. A 240 W charger feeding 120 W of loads and 120 W into storage for one hour gives 120 Wh DC, 108 Wh estimated AC at 90%, and 50% direct self-consumption.
+
+Use pack voltage for both solar bus power and total demand. DC demand includes inverter losses and every other load on the bus. The AC estimate assumes all of that demand feeds the inverter. An ESP32 supply, lighting or other DC load biases the estimate high. No inverter measurements or remote are required. Assume a single charger and the correct current sign. A negative balance is preserved for troubleshooting but contributes zero consumption. The charger’s independent PV yield and controller-defined day can differ from local DC bus totals.
+
+**Time and persistence**
+
+- Under **Settings → Energy estimates**, set `ntp` to a reachable hostname or IPv4 address (default `pool.ntp.org`, standard NTP on UDP 123). Use a trusted LAN server for an isolated installation. Station join starts background time sync. A valid device clock continues during network loss. On a cold start without time, live power works and energy waits. Check Wi-Fi, DNS and NTP reachability if the clock stays unavailable.
+- The default is US Central with DST and Sunday at 00:00. Zone indices 0–7 select US Central, Eastern, Mountain, Pacific, Arizona, Alaska, Hawaii and UTC. Changing zones starts new calendar totals. Switching Sunday/Monday resets only the week. Today and yesterday follow local midnight, including 23- and 25-hour days. The month starts on the first. The last 60 minutes use UTC minute bins and prorate the oldest partial bin over its recorded span.
+- Integration uses monotonic elapsed time and trapezoids between fresh pairs. Missing inputs, gaps over 3.5 seconds and large clock steps break continuity. Totals cover only recorded time. Compare `metered_s` with elapsed time to detect partial periods. No historical consumption is inferred from controller yield.
+- Defaults for old configurations are 90% efficiency and the clock settings above. Set `inverterEfficiency` to 1–100 for future samples. The earlier AC energy remains unchanged. A versioned NVS record is checkpointed every 15 minutes when dirty and before normal firmware restarts. Abrupt power loss can lose the uncheckpointed interval. Storage failure leaves in-memory readings available and sets `storage_error`. A clock behind a stored UTC minute suspends calendar reporting until it catches up.
+
 ## Local API
 
 All routes require the device login. The dashboard does not need an Internet connection. GET routes:
 
 | Path | Body |
 |---|---|
-| /api/live | Object with v (controller), b (pack) d (diagnostics) and control (manual charger request status) |
+| /api/live | Object with v (controller), b (pack), energy (totalizers), d (diagnostics) and control (manual charger request status) |
 | /api/config | Station settings with password fields omitted |
 | /api/history | Total summary and populated daily rows |
 | /api/registers | Arrays of ID, field, value, flag and last reply age in ms |

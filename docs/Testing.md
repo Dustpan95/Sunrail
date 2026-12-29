@@ -1,4 +1,10 @@
-# Sunrail 0.4.0 regression report
+# Sunrail 0.5.0 regression report
+
+The host suite tested a 120 W load for an hour, a change to 240 W, the oldest partial minute expiring after an outage, and a mid-day efficiency change across a mock restart. It verified rolling, daily, yesterday, Sunday week and first-of-month boundaries, Monday selection, 23/25-hour Central days, bad time, NVS faults and the serialized MQTT snapshot. The meter record used 1,648 host bytes. A full settings record used 1,630 bytes. The simulated 24-hour MQTT test consumed 263,424 messages with 24 reconnects and no unexpected drops.
+
+Check the [Firmware jobs](https://github.com/Dustpan95/Sunrail/actions/workflows/build.yml) on the exact commit for compiled sizes, OTA tests and Chromium results. Verify NTP startup, server changes, power-cycle persistence, actual load accuracy and free heap on hardware. No physical device was flashed during these tests.
+
+## Previous baseline · 0.4.0
 
 **Bench candidate for a classic ESP32-WROOM-32 with 4 MiB flash.** The application builds and the following host and browser checks passed. No board was flashed. Simulated elapsed time does not establish real uptime.
 

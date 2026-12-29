@@ -4,21 +4,23 @@
 
 An ESP32 gateway for Victron SmartSolar VE.Direct HEX and JBD / Overkill Solar battery telemetry. One board reads two UARTs, serves its own dashboard and publishes directly to MQTT over Wi-Fi.
 
-**v0.4.0 · bench candidate** — Compiled for ESP32-WROOM. Tested with simulated protocol frames and browser fixtures. Hardware validation is still required. This is a standalone replacement for an existing sketch. Verify pin assignments and MQTT consumers before upgrading.
+**v0.5.0 · bench candidate** — Compiled for ESP32-WROOM. Tested with simulated protocol frames and browser fixtures. Hardware validation is still required. This is a standalone replacement for an existing sketch. Verify pin assignments and MQTT consumers before upgrading.
 
 ![Sunrail dashboard showing simulated PV, charger and battery readings](docs/dashboard.jpg)
 
-**New in 0.4.0** — [Signed MQTT commands and Python client](docs/MQTT-Control.md), two JBD battery switches and a configurable dry-contact inverter remote. Try **Settings → Inverter relay** in the [simulator](https://dustpan95.github.io/Sunrail/). Choose a mode, allow BMS switching and apply to demo. Review [wiring and recovery](docs/Control.md) before connecting equipment.
+**New in 0.5.0** · The [energy totals](docs/Telemetry.md#energy-totals) show the last 60 minutes, today, yesterday, this week and this month. The device integrates paired Victron and JBD samples even with MQTT offline. Open **Settings → Energy estimates** for inverter efficiency, NTP server, time zone and week start. The default MQTT topic is `solar/energy`. AC figures are estimates. No inverter remote or relay is required.
+
+**Optional control** · [Signed MQTT commands and Python client](docs/MQTT-Control.md), two JBD battery switches and a configurable dry-contact inverter remote. Try **Settings → Inverter relay** in the [simulator](https://dustpan95.github.io/Sunrail/). Choose a mode, allow BMS switching and apply to demo. Review [wiring and recovery](docs/Control.md) before connecting equipment.
 
 ## Get the tested build
 
-Open a successful [Firmware run on main](https://github.com/Dustpan95/Sunrail/actions/workflows/build.yml?query=branch%3Amain) and download **Sunrail-0.4.0** from Artifacts while available. Sign in to GitHub to download. The bundle includes source, checksums, setup notes and both firmware formats. GitHub's source-only ZIP omits the binaries.
+Open a successful [Firmware run on main](https://github.com/Dustpan95/Sunrail/actions/workflows/build.yml?query=branch%3Amain) and download **Sunrail-0.5.0** from Artifacts while available. Sign in to GitHub to download. The bundle includes source, checksums, setup notes and both firmware formats. GitHub's source-only ZIP omits the binaries.
 
 - **Existing compatible Sunrail installation** — use `firmware/Sunrail-WROOM.sru` in the [maintenance portal](docs/Updates.md). Keep your saved settings.
 - **Blank spare board** — read [FLASHING.txt](docs/FLASHING.txt) first. The merged USB image overwrites the settings area.
 - **No hardware** — try [the simulated dashboard](https://dustpan95.github.io/Sunrail/). Select **VE.Direct lost** or **BMS lost**, check Diagnostics and switch back to Sunny. Disable the broker by clearing its host in Settings. Reload to reset the simulation.
 
-See the [0.4.0 regression report](docs/Testing.md) for coverage and remaining bench checks.
+See the [regression report](docs/Testing.md) for coverage and remaining bench checks.
 
 ## Building from source
 

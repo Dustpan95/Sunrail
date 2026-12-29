@@ -2,6 +2,7 @@
 #include <Arduino.h>
 #include <ArduinoJson.h>
 #include <nvs.h>
+#include "Energy.h"
 #include <memory>
 #include <new>
 struct Config {
@@ -11,6 +12,9 @@ struct Config {
   int port = 1883, period = 5, vrx = 16, vtx = 17, brx = 26, btx = 27;
   bool bms = true, remote = false, veWrite = false, bmsWrite = false;
   bool relayWrite = false, relayLow = false;
+  int inverterEfficiency = 90, timeZone = 0;
+  bool sunday = true;
+  char ntp[128] = "pool.ntp.org";
   int relayPin = 25, relayMode = 0, pulseMs = 500;
   char commandKey[65] = {};
   bool outputsChanged(const Config &old) const {
@@ -31,6 +35,10 @@ struct Config {
     o["topic"] = topic;
     o["port"] = port;
     o["period"] = period;
+    o["inverterEfficiency"] = inverterEfficiency;
+    o["ntp"] = ntp;
+    o["timeZone"] = timeZone;
+    o["sunday"] = sunday;
     o["vrx"] = vrx;
     o["vtx"] = vtx;
     o["brx"] = brx;
@@ -88,6 +96,19 @@ struct Config {
       return false;
     port = o["port"] | 0;
     period = o["period"] | 0;
+    if (!field(o, "ntp", ntp) || !*ntp || strspn(ntp,
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789.-") != strlen(ntp) ||
+        *ntp == '.' || strstr(ntp, "..")) return false;
+    if (o.containsKey("timeZone") && !o["timeZone"].is<int>()) return false;
+    timeZone = o["timeZone"] | timeZone;
+    if (timeZone < 0 || timeZone >= zoneCount) return false;
+    if (o.containsKey("sunday") && !o["sunday"].is<bool>()) return false;
+    sunday = o["sunday"] | sunday;
+    if (o.containsKey("inverterEfficiency")) {
+      if (!o["inverterEfficiency"].is<int>()) return false;
+      inverterEfficiency = o["inverterEfficiency"];
+      if (inverterEfficiency < 1 || inverterEfficiency > 100) return false;
+    }
     vrx = o["vrx"] | -1;
     vtx = o["vtx"] | -1;
     brx = o["brx"] | -1;

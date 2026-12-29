@@ -655,6 +655,21 @@
         }
       }
 
+      #energy { margin-top: 18px; }
+      #energy .row { flex-wrap: wrap; gap: 8px; }
+      #energy table { margin: 12px 0; }
+      #energy td, #energy th { padding: 10px 7px; text-align: right; }
+      #energy tr > :first-child { text-align: left; font-weight: 600; }
+      #energy td:nth-child(5) { color: var(--teal); font-weight: 600; }
+      #energy .bar { height: 5px; margin-top: 5px; }
+      @media (max-width: 1080px) {
+        #energy thead { display: none; }
+        #energy tbody, #energy tr { display: grid; gap: 10px; }
+        #energy tbody { grid-template-columns: repeat(auto-fit,minmax(min(240px,100%),1fr)); }
+        #energy tr { background: var(--bg); padding: 12px; border-radius: 8px; }
+        #energy td { padding: 0; border: 0; }
+        #energy td::before { content: attr(data-label); float:left; color:var(--mute); font-weight:400; }
+      }
       #sample, .detail b {
         overflow-wrap: anywhere;
       }
@@ -1018,6 +1033,34 @@
         };
         el.onpointerleave = () => ($("#tip").textContent = "");
       }
+      const zoneNames = ["Central (US)", "Eastern (US)", "Mountain (US)", "Pacific (US)",
+        "Arizona", "Alaska", "Hawaii", "UTC"];
+      function energyView(v, d, e = {}) {
+        const wh = x => x == null ? "—" : x >= 1000 ? num(x / 1000, "kWh", 2) : num(x, "Wh");
+        const status = offline ? "Disconnected" : !d.bms_enabled ? "Requires BMS polling"
+          : !e.clock_ok ? "Waiting for NTP time"
+          : !e.recording ? "Paused · waiting for paired readings"
+          : esc(e.local_time) + " · " + esc(zoneNames[e.zone_id]);
+        const headings = ["Period","DC load","Est. AC","Solar at bus","Direct solar","Self-use","Recorded"];
+        const rows = [["last_60m","Last 60 min"],["today","Today"],["yesterday","Yesterday"],
+          ["week","This week"],["month","This month"]];
+        return '<div class="row"><h2>Energy totals</h2>' + tag(status, !e.recording) +
+          '</div><p class="mt">Now · ' + num(v.solar_direct_w,"W") + ' direct solar · ' +
+          num(v.ac_est_w,"W") + ' estimated AC at ' + fmt(v.inverter_eff_pct,0) + '% efficiency</p>' +
+          '<table><thead><tr>' + headings.map(h => "<th>"+h+"</th>").join("") + "</tr></thead><tbody>" +
+          rows.map(([key,label]) => {
+            const r = e[key] || {}, pct = r.solar_self_pct;
+            const values = [label, wh(r.dc_wh), wh(r.ac_est_wh), wh(r.solar_bus_wh), wh(r.solar_direct_wh),
+              pct == null ? "—" : num(pct,"%") + '<div class="bar"><div style="width:' +
+              Math.min(100,Math.max(0,pct)) + '%"></div></div>',
+              r.metered_s == null ? "—" : r.metered_s < 3600 ? num(r.metered_s/60,"min") : num(r.metered_s/3600,"h",2)];
+            return "<tr>" + values.map((x,i) => '<td data-label="' + (i ? headings[i] : "") +
+              '">' + x + "</td>").join("") + "</tr>";
+          }).join("") + '</tbody></table><p>Solar self-consumption counts direct use only. AC assumes all DC load feeds the inverter. ' +
+          (e.week_start ? 'Weeks start ' + esc(e.week_start) + '. ' : '') +
+          'Recorded time excludes gaps.</p>' +
+          (e.storage_error ? '<p class="notice warn">Energy checkpoint unavailable. Totals may be incomplete.</p>' : "");
+      }
       function dashboard(v, b, d) {
         let sign =
           b.a > 0
@@ -1062,7 +1105,7 @@
           '<div class="box stats">' +
           stat("Yield today", num(v.today_kwh, "kWh", 2)) +
           stat("Peak today", num(v.peak_w, "W", 0)) +
-          stat("Est. DC load", num(v.load_w, "W")) +
+          stat("DC load", num(v.dc_load_w, "W")) +
           stat(
             "Controller temp.",
             num(
@@ -1077,8 +1120,9 @@
           "</div>";
         if (!$("#dynamic"))
           view.innerHTML =
-            '<div id="dynamic"></div><div class="grid"><div class="box"><div class="row"><h2>Live trend</h2><div class="flex"><select aria-label="Measurement" id="metric"><option value="power">Power</option><option value="voltage">Voltage</option><option value="current">Current</option></select><select aria-label="Time window" id="range"><option value="5">5 min</option><option value="15">15 min</option><option value="60">1 hour</option></select></div></div><div class="legend"></div><canvas class="chart" aria-label="Live trend in this browser"></canvas></div><div id="cells"></div></div><div class="grid" id="lower"></div>';
+            '<div id="dynamic"></div><div class="grid"><div class="box"><div class="row"><h2>Live trend</h2><div class="flex"><select aria-label="Measurement" id="metric"><option value="power">Power</option><option value="voltage">Voltage</option><option value="current">Current</option></select><select aria-label="Time window" id="range"><option value="5">5 min</option><option value="15">15 min</option><option value="60">1 hour</option></select></div></div><div class="legend"></div><canvas class="chart" aria-label="Live trend in this browser"></canvas></div><div id="cells"></div></div><div id="energy" class="box"></div><div class="grid" id="lower"></div>';
         $("#dynamic").innerHTML = section;
+        $("#energy").innerHTML = energyView(v,d,data.energy);
         $("#cells").innerHTML = cellBox(b);
         $("#range").value = range;
         $("#metric").value = metric;
@@ -1743,7 +1787,15 @@
           field("JBD RX · 9600", "brx", 0, "pin") +
           field("JBD TX", "btx", 0, "pin") +
           field("Enable BMS polling", "bms", 0, "checkbox") +
-          '</div></div><div class="box mt"><h2>Inverter relay</h2><p class="mt">Use an isolated dry contact on the remote input. Output starts released. Save to apply wiring changes.</p><div class="inputs">' +
+          '</div></div><div class="box mt"><h2>Energy estimates</h2><div class="inputs">' +
+          field("Inverter efficiency · %", "inverterEfficiency", 100, "number") +
+          field("NTP server · hostname or IPv4", "ntp", 127) +
+          '<label>Time zone<select name="timeZone">' +
+          zoneNames.map((z,i) => '<option value="'+i+'">'+z+'</option>').join("") +
+          '</select></label><label>Start of week<select name="sunday"><option value="true">Sunday at midnight</option><option value="false">Monday at midnight</option></select></label>' +
+          '</div><p>Use a local time server for offline networks. Changing time zone starts new totals. Changing week start resets the week only.</p>' +
+          '<p>Enter 1–100% for new AC estimates. This assumes the inverter is the only DC load. No remote or relay is required. DC totals and earlier readings stay unchanged.</p></div>' +
+          '<div class="box mt"><h2>Inverter relay</h2><p class="mt">Use an isolated dry contact on the remote input. Output starts released. Save to apply wiring changes.</p><div class="inputs">' +
           '<label>Contact mode<select name="relayMode"><option value="0">Disabled</option><option value="1">Maintained · hold</option><option value="2">Momentary · pulse</option></select></label>' +
           field("Relay GPIO", "relayPin", 0, "pin") +
           field("Pulse width · ms", "pulseMs", 5000, "number",100) +
@@ -1759,6 +1811,8 @@
           (demo ? "Apply to demo" : "Save and restart") +
           '</button><button type="button" id="cancel">Discard changes</button></div></form><div id="fw" class="box mt"></div>';
         let f = $("form");
+        f.elements.timeZone.value = String(C.timeZone ?? 0);
+        f.elements.sunday.value = String(C.sunday ?? true);
         f.elements.relayMode.value = String(C.relayMode ?? 0);
         f.elements.relayMode.onchange = () => {
           f.elements.pulseMs.closest("label").hidden = f.elements.relayMode.value!=="2";
@@ -1800,7 +1854,7 @@
         };
         $("#cancel").onclick = settings;
         function sample() {
-          $("#sample").textContent = f.elements.topic.value + "/victron/live";
+          $("#sample").textContent = f.elements.topic.value + "/energy";
         }
         sample();
         f.elements.topic.oninput = sample;
@@ -1818,10 +1872,13 @@
           }
           let a = Object.fromEntries(new FormData(f));
           if (demo) a.ssid = f.elements.ssid.value;
-          for (let k of ["port", "period", "vrx", "vtx", "brx", "btx", "relayMode", "relayPin", "pulseMs"])
+          for (let k of ["port", "period", "timeZone", "inverterEfficiency", "vrx", "vtx", "brx", "btx", "relayMode", "relayPin", "pulseMs"])
             a[k] = +a[k];
           for (let k of ["bms", "clearSecret", "clearWifi","bmsWrite","remote","veWrite","relayWrite","relayLow","clearKey"])
             a[k] = f.elements[k].checked;
+          a.sunday = a.sunday === "true";
+          if (!/^[A-Za-z0-9-][A-Za-z0-9.-]*$/.test(a.ntp) || a.ntp.includes(".."))
+            return toast("Enter an NTP hostname or IPv4 address without a port or URL.");
           if (a.relayMode && [a.vrx,a.vtx,a.brx,a.btx].includes(a.relayPin))
             return toast("Choose a relay GPIO separate from both UARTs.");
           if (a.bmsWrite && !a.bms) return toast("Enable BMS polling or disable BMS switching.");
@@ -1906,6 +1963,7 @@
         topic: "solar",
         port: 1883,
         period: 5,
+        inverterEfficiency: 90, timeZone: 0, sunday: true, ntp: "pool.ntp.org",
         vrx: 16,
         vtx: 17,
         brx: 26,
@@ -1913,6 +1971,48 @@
         bms: true, bmsWrite:false, remote:false, veWrite:false,
         relayMode:0, relayPin:25, pulseMs:500, relayLow:false, relayWrite:false,
       };
+      // An illustrative Thursday with prior energy. Only the current session
+      // advances the simulation, never the points used to draw the chart.
+      const simMeter = { dc:0, ac:0, direct:0, solar:0, seconds:0, previous:null, history:[] };
+      function demoEnergy(v, valid, index) {
+        const day = simMeter, eff = mock.inverterEfficiency;
+        const dc = valid ? Math.max(0, v.load_w) : null;
+        const solar = valid ? v.out_a * 13.36 : null;
+        const direct = valid ? Math.min(dc, solar) : null;
+        const ac = valid ? dc * eff / 100 : null;
+        Object.assign(v, {load_ok:valid, inverter_eff_pct:eff, dc_load_w:dc,
+          ac_est_w:ac, solar_direct_w:direct});
+        if (index < 1800) return;
+        const last = day.previous;
+        if (valid && last && index === last.index + 1) {
+          const delta = {index, seconds:2};
+          for (const [key, watts] of Object.entries({dc, ac, direct, solar})) {
+            delta[key] = (last[key] + watts) / 3600;
+            day[key] += delta[key];
+          }
+          day.history.push(delta);
+          day.seconds += 2;
+        }
+        day.previous = valid ? {index, dc, ac, direct, solar} : null;
+        while (day.history.length && day.history[0].index <= index - 1800) day.history.shift();
+        const left = Math.max(0, (3600-(index-1800)*2)/3600);
+        const rolling = {dc:65*left, ac:58.5*left, solar:210*left, direct:65*left, seconds:3600*left};
+        for (const row of day.history)
+          for (const k in rolling) rolling[k] += row[k];
+        function bucket(dc, solar, direct, seconds, add=day) {
+          const generation = solar + add.solar, use = direct + add.direct;
+          if (!mock.bms || !(seconds + add.seconds)) return null;
+          return {dc_wh:dc+add.dc, ac_est_wh:dc*0.90+add.ac, solar_bus_wh:generation,
+            solar_direct_wh:use, solar_self_pct:generation ? 100*use/generation : null,
+            metered_s:seconds+add.seconds};
+        }
+        return {clock_ok:true, recording:valid, zone_id:mock.timeZone, local_time:"Simulated day",
+          week_start: mock.sunday ? "Sunday" : "Monday",
+          last_60m:bucket(0,0,0,0,rolling), today:bucket(865,1290,720,28800),
+          yesterday:bucket(1570,1510,1120,86400,{dc:0,ac:0,direct:0,solar:0,seconds:0}),
+          week:mock.sunday ? bucket(7010,7620,5100,374400) : bucket(5500,5910,4150,288000),
+          month:bucket(23800,25100,17100,1324800)};
+      }
       function fixture(index) {
         let pv =
             245 +
@@ -1990,7 +2090,7 @@
             relay: {mode:mock.relayMode, ready:!!mock.relayMode, contact:demoRelay, pulse_ms:mock.pulseMs},
             name: mock.name,
             node: "sunrail-demo",
-            version: "0.4.0",
+            version: "0.5.0",
             slot: "app0",
             slot_bytes: 1310720,
             image_bytes: 894976,
@@ -2026,6 +2126,7 @@
             ? { frames: 9876, bad: 0, timeouts: 18, age_ms: 12400 }
             : { frames: 0, bad: 0, timeouts: 0 };
         }
+        frame.energy = demoEnergy(frame.v, frame.b.ok && frame.v.ok, index);
         return frame;
       }
       let start = Date.now(),
@@ -2151,7 +2252,7 @@
         $("#side").innerHTML =
           "<b>" +
           esc(d.node || "Sunrail") +
-          "</b><br>ESP32-WROOM · v0.4.0<br>" +
+          "</b><br>ESP32-WROOM · v0.5.0<br>" +
           dot(!offline && v.ok) +
           (demo
             ? "Simulation"
@@ -2295,7 +2396,7 @@
               {
                 demo,
                 captured: new Date().toISOString(),
-                v: data.v, b: data.b, d: data.d,
+                v: data.v, b: data.b, d: data.d, energy: data.energy,
                 registers: page === 3 ? R : undefined,
               },
               null,

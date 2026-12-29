@@ -2,6 +2,7 @@
 #include <Arduino.h>
 #include <ArduinoJson.h>
 #include "Registers.h"
+#include "Energy.h"
 #include "ChargerControl.h"
 #include "BmsControl.h"
 using namespace wire;
@@ -30,6 +31,7 @@ struct Link {
 };
 struct Acquisition {
   Link ve, jbd;
+  Energy energy;
   ChargerControl control;
   BmsControl fet;
   bool identifyBms = false;
@@ -165,6 +167,21 @@ struct Acquisition {
       slow = FAST;
     return regs[j].id;
   }
+  bool flowReading(Flow &flow) const {
+    if (!fresh(3) || !fresh(4) || !bmsOK() || pack.v <= 0 ||
+        abs(int64_t(lastBasic) - int64_t(samples[4].at)) >= 2500)
+      return false;
+    flow = {(samples[4].value - pack.a) * pack.v, samples[4].value * pack.v};
+    return true;
+  }
+  void meterTick(uint64_t utcMs) {
+    Flow flow;
+    energy.sample(utcMs, samples[4].at, lastBasic, flowReading(flow) ? &flow : nullptr);
+  }
+  void totals(JsonObject o) const {
+    Flow flow;
+    energy.report(o, flowReading(flow) ? &flow : nullptr);
+  }
   void tick(bool bmsEnabled, bool armed = false) {
     fet.valid(uptimeMs(), armed && bmsEnabled);
     tickBattery(bmsEnabled, millis());
@@ -276,10 +293,9 @@ struct Acquisition {
       o["out_w"] = round(watts * 100) / 100;
       if (fresh(1) && samples[1].value >= 10)
         o["eff_pct"] = round(1000 * watts / samples[1].value) / 10;
-      if (bmsOK() && abs(int64_t(lastBasic) - int64_t(samples[4].at)) < 2500) {
-        o["load_w"] = round((samples[4].value - pack.a) * pack.v * 100) / 100;
-      }
     }
+    Flow flow;
+    energy.live(o, flowReading(flow) ? &flow : nullptr);
     if (!fresh(2) && fresh(0) && fresh(1) && samples[0].value > 1)
       o["pv_a_est"] = round(100 * samples[1].value / samples[0].value) / 100;
   }

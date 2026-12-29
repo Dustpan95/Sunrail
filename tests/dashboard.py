@@ -15,6 +15,12 @@ with sync_playwright() as pw:
         p.goto((root/"web/index.html").as_uri())
         p.wait_for_selector(".machine",timeout=4000)
         p.screenshot(path=f"/tmp/sunrail{width}.png")
+        assert p.locator("#energy tbody tr").count()==5
+        for label in ("Last 60 min", "Today", "Yesterday", "This week", "This month"):
+            assert label in p.inner_text("#energy")
+        assert "Solar self-consumption" in p.inner_text("#energy")
+        assert p.evaluate("data.energy.today.dc_wh >= 865 && data.energy.today.solar_self_pct > 0")
+        assert p.evaluate("document.documentElement.scrollWidth <= innerWidth"), width
         if width==1380 and os.environ.get("DOC_IMAGE"):
             p.screenshot(path=str(root/"docs/dashboard.jpg"),quality=82)
         p.locator("#range").select_option("5")
@@ -40,6 +46,19 @@ with sync_playwright() as pw:
                 assert snapshot["demo"] and snapshot["v"]["pv_v"] > 0
                 assert all(key not in snapshot for key in ["admin", "apKey", "secret", "wifiKey"])
             if i==4:
+                assert p.input_value("[name=inverterEfficiency]") == "90"
+                for invalid in ("0","101","89.5",""):
+                    p.fill("[name=inverterEfficiency]", invalid)
+                    assert not p.evaluate("document.querySelector('[name=inverterEfficiency]').checkValidity()")
+                p.fill("[name=inverterEfficiency]", "85")
+                assert p.input_value("[name=ntp]") == "pool.ntp.org"
+                assert p.input_value("[name=sunday]") == "true"
+                p.fill("[name=ntp]", "https://bad")
+                p.click('[type=submit]')
+                assert "NTP hostname" in p.inner_text("#toast")
+                p.fill("[name=ntp]", "time.example")
+                p.select_option("[name=timeZone]","7")
+                p.select_option("[name=sunday]","false")
                 p.fill("[name=topic]", "s"*80)
                 assert p.evaluate("document.documentElement.scrollWidth <= innerWidth"), width
                 p.fill("[name=name]", "é"*20)
@@ -54,6 +73,10 @@ with sync_playwright() as pw:
                 p.click('[type=submit]')
                 assert p.inner_text("#station")=="Bench"
                 p.locator("nav button").first.click()
+                assert "Weeks start Monday" in p.inner_text("#energy")
+                assert "UTC" in p.inner_text("#energy")
+                assert "85% efficiency" in p.inner_text("#energy")
+                assert p.evaluate("data.v.ac_est_w===55.25 && data.v.dc_load_w===65")
                 assert "100.2" in p.inner_text("#dynamic") and "°F" in p.inner_text("#dynamic")
             assert p.evaluate("document.documentElement.scrollWidth <= innerWidth"), (width,i)
         assert not errors,errors
@@ -72,7 +95,10 @@ with sync_playwright() as pw:
     for scene in ["night", "fault", "shade", "day"]:
         p.select_option("#scene", scene)
         assert ("Charger fault" in p.inner_text("#alert")) == (scene == "fault")
+    p.select_option("#scene","night")
+    assert p.evaluate("data.v.solar_direct_w===0 && data.v.ac_est_w===58.5")
     p.select_option("#scene", "veLost")
+    assert p.evaluate("!data.v.load_ok && !data.energy.recording && data.energy.today.dc_wh>=865 && data.v.ac_est_w===null")
     assert "VE.Direct" in p.inner_text("#alert")
     assert p.evaluate("!data.v.ok && data.b.ok && data.v.pv_w == null")
     p.locator("nav button").nth(3).click()
@@ -83,9 +109,11 @@ with sync_playwright() as pw:
     assert "Cached records" in p.inner_text("#view")
     p.select_option("#scene", "bmsLost")
     assert p.evaluate("data.v.ok && !data.b.ok && data.v.load_w == null")
+    assert p.evaluate("!data.v.load_ok && data.v.dc_load_w===null && data.v.ac_est_w===null")
     p.select_option("#scene", "day")
     p.locator("#load").fill("350")
     assert p.evaluate("data.v.load_w === 350 && data.b.a < 0")
+    assert p.evaluate("data.v.ac_est_w===315 && data.v.solar_direct_w===data.v.out_a*data.b.v")
     p.locator("nav button").nth(4).click()
     p.once("dialog", lambda d: d.dismiss())
     p.click("#disableCharge")
@@ -140,6 +168,7 @@ with sync_playwright() as pw:
     p.click("[type=submit]")
     assert p.evaluate("!data.d.enabled && !data.d.mqtt && !data.b.ok")
     assert "MQTT off" in p.inner_text("#links")
+    assert p.evaluate("data.v.ac_est_w===null && data.energy.today===null && data.energy.last_60m===null")
     assert p.input_value("[name=ssid]") == "Workshop"
     assert requests == ["https://example.invalid/Sunrail/"] and not errors, (requests, errors)
     p.close()
@@ -216,6 +245,8 @@ with sync_playwright() as pw:
     p.click("#install")
     p.wait_for_function("document.querySelector('#updateMsg').textContent.includes('Verified')")
     assert posted["ota"] == b"X"*70000
+    p.fill("[name=inverterEfficiency]", "92")
+    p.fill("[name=ntp]", "192.0.2.8")
     p.fill("[name=wifiKey]", "simulated-key")
     p.check("[name=clearWifi]")
     p.click("[type=submit]")
@@ -224,6 +255,8 @@ with sync_playwright() as pw:
     p.click("[type=submit]")
     p.wait_for_function("document.querySelector('#toast').textContent.includes('Verified')")
     assert p.input_value("[name=wifiKey]") == ""
+    assert posted["config"]["inverterEfficiency"] == 92
+    assert posted["config"]["ntp"] == "192.0.2.8" and posted["config"]["sunday"] is True
     assert posted["config"]["ssid"] == "Bench <test>" and not errors, errors
     print("Passed setup portal, scan, settings and mocked OTA transfer")
     br.close()

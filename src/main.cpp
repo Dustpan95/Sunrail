@@ -1,9 +1,12 @@
 #include "Acquisition.h"
 #include "CommandGate.h"
 #include "Config.h"
+#include "EnergyStore.h"
 #include "Remote.h"
 #include <driver/gpio.h>
 #include <esp_timer.h>
+#include <sys/time.h>
+#include <time.h>
 #include "Telemetry.h"
 #include "Dashboard.h"
 #include "Firmware.h"
@@ -19,6 +22,7 @@
 
 Acquisition bus;
 Config cfg;
+EnergyStore energyStore;
 bool configReady = false;
 WebServer http(80);
 String node;
@@ -163,7 +167,7 @@ void diag(JsonObject o) {
   o["maintenance"] = maintenance;
   o["ota_open"] = canUpload();
   o["pending"] = ota.pending;
-  o["version"] = "0.4.0";
+  o["version"] = "0.5.0";
   o["slot"] = esp_ota_get_running_partition()->label;
   auto next = esp_ota_get_next_update_partition(nullptr);
   if (next)
@@ -387,7 +391,8 @@ void setupWeb() {
   http.on("/api/live", HTTP_GET, [] {
     if (!auth())
       return;
-    DynamicJsonDocument d(9216);
+    DynamicJsonDocument d(11264);
+    bus.totals(d.createNestedObject("energy"));
     bus.live(d.createNestedObject("v"));
     bus.battery(d.createNestedObject("b"));
     diag(d.createNestedObject("d"));
@@ -455,7 +460,7 @@ void setupWeb() {
         deserializeJson(d, http.arg("plain")) ||
         !next.read(d.as<JsonObject>())) {
       http.send(400, "text/plain",
-                "Check pin assignments, lengths, topic, port and interval.");
+                "Check GPIOs, NTP host, efficiency, time zone, field lengths, topic and interval.");
       return;
     }
     if (next.outputsChanged(cfg) && !(commandWindow() && setupClient())) {
@@ -518,6 +523,10 @@ void button() {
     Serial.println("Maintenance enabled for 10 minutes. Release BOOT.");
   }
 }
+void restartGateway() {
+  if (!ota.pending) energyStore.save(bus.energy, uptimeMs(), true);
+  ESP.restart();
+}
 void network() {
   static sunrail::Provisioning wifi;
   button();
@@ -525,7 +534,7 @@ void network() {
     dns.processNextRequest();
   if (maintenance && !sunrail::openWindow(true, millis(), openedAt)) {
     if (digitalRead(0))
-      ESP.restart();
+      restartGateway();
     return;
   }
   const auto action = wifi.step(millis(), *cfg.ssid, WiFi.isConnected(), ap,
@@ -539,6 +548,7 @@ void network() {
     ap = false;
   }
   if (action.joined) {
+    configTzTime(zones[cfg.timeZone], cfg.ntp);
     Serial.printf("Dashboard http://%s or http://%s.local\n",
                   WiFi.localIP().toString().c_str(), node.c_str());
     if (MDNS.begin(node.c_str()))
@@ -560,6 +570,12 @@ void setup() {
     WiFi.mode(WIFI_OFF);
     return;
   }
+  setenv("TZ", zones[cfg.timeZone], 1);
+  tzset();
+  bus.energy.totals.zone = cfg.timeZone;
+  bus.energy.totals.sunday = cfg.sunday;
+  bus.energy.efficiency = cfg.inverterEfficiency;
+  if (cfg.bms) energyStore.load(bus.energy);
   node = "sunrail-" + WiFi.macAddress().substring(9);
   node.replace(":", "");
   node.toLowerCase();
@@ -604,7 +620,7 @@ void loop() {
           Serial.println("NVS error. Login reset failed.");
         else {
           delay(300);
-          ESP.restart();
+          restartGateway();
         }
       }
       input = "";
@@ -614,12 +630,21 @@ void loop() {
   if (!ota.pending && cfg.relayMode && !relay.ready && !relay.drive) setupRelay();
   bus.tick(cfg.bms, remote.pending ? (mqttWindow() && remote.session==sessions.load()) : commandWindow());
   network();
+  static uint32_t lastMeter = 0;
+  if (millis() - lastMeter >= 100) {
+    lastMeter = millis();
+    timeval tv{};
+    gettimeofday(&tv, nullptr);
+    bus.meterTick(uint64_t(tv.tv_sec) * 1000 + tv.tv_usec / 1000);
+  }
   commandTick();
   publishTick();
+  if (!ota.pending && !ota.receiving && !ota.ready)
+    energyStore.save(bus.energy, uptimeMs());
   http.handleClient();
   ota.service((ap || WiFi.isConnected()) && ESP.getFreeHeap() > 30000 &&
               brokerState.load() != -9);
   if (rebootAt && millis() - rebootAt > 1200 && digitalRead(0))
-    ESP.restart();
+    restartGateway();
   delay(1);
 }

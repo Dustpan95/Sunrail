@@ -81,11 +81,14 @@ int main() {
   assert(broker.queue.size() == 5);
   broker.receive("victron/live");
   broker.receive("bms/live");
+  broker.receive("energy");
   broker.receive("diagnostics");
   broker.receive("victron/total");
+  clockMs += 250;
+  broker.poll(bus);
   broker.receive("victron/history/00");
 
-  clockMs += 999;
+  clockMs += 749;
   broker.poll(bus);
   assert(broker.queue.empty());
   ++clockMs;
@@ -95,6 +98,7 @@ int main() {
   broker.poll(bus);
   broker.receive("victron/live");
   broker.receive("bms/live");
+  broker.receive("energy");
 
   // No consumer drains the queue. Serial sampling must remain independent.
   for (int i = 0; i < 10; i++) {
@@ -125,6 +129,7 @@ int main() {
   broker.poll(bus);
   broker.receive("victron/live");
   broker.receive("bms/live");
+  broker.receive("energy");
   broker.receive("diagnostics");
   broker.receive("victron/total");
   assert(broker.queue.empty()); // History anchor too old.
@@ -135,6 +140,7 @@ int main() {
   broker.poll(bus);
   broker.receive("victron/live", false);
   broker.receive("bms/live", false);
+  broker.receive("energy");
   broker.receive("diagnostics");
   assert(broker.queue.empty());
   DynamicJsonDocument d(4096);
@@ -208,8 +214,9 @@ int main() {
     }
     rolling.receive("victron/live");
     rolling.receive("bms/live");
+    rolling.receive("energy");
     ++live;
-    sent += 2;
+    sent += 3;
     while (!rolling.queue.empty()) {
       auto &msg = rolling.queue.front();
       assert(msg.current(rolling.session));

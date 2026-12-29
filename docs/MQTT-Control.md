@@ -1,4 +1,4 @@
-# Signed MQTT controls · Sunrail 0.4.0
+# Signed MQTT controls · Sunrail 0.5.0
 
 The gateway publishes telemetry without any command subscription by default. Enabling signed requests adds one subscription and two non-retained response topics. This is a bench candidate. No controller, BMS or inverter has been switched during development.
 
