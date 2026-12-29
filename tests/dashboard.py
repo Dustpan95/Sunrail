@@ -61,6 +61,7 @@ with sync_playwright() as pw:
                 p.select_option("[name=sunday]","false")
                 p.fill("[name=topic]", "s"*80)
                 assert p.evaluate("document.documentElement.scrollWidth <= innerWidth"), width
+                assert p.evaluate("document.querySelector('#simProtection').getBoundingClientRect().right <= innerWidth"), width
                 p.fill("[name=name]", "é"*20)
                 p.click("[type=submit]")
                 assert "UTF-8" in p.inner_text("#toast")

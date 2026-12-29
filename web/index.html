@@ -678,6 +678,16 @@
       #eventList {font:12px/1.65 monospace;max-height:19em;overflow:auto}
       #plantStatus .detail,#automationSummary .detail {gap:6px;flex-wrap:wrap}
       .actions label {min-width:0;max-width:100%}
+      .inputs label {
+        grid-template-columns: minmax(0, 1fr);
+        overflow-wrap: anywhere;
+      }
+      .inputs select {
+        width: 100%;
+        max-width: 100%;
+        min-width: 0;
+        text-overflow: ellipsis;
+      }
       .inputs, .inputs > *, .box {
         min-width: 0;
       }
@@ -1587,7 +1597,7 @@
         return '<div class="box mt"><div id="plantStatus"></div><div id="plantActions" class="actions"></div>'+
           (demo?'<p>Simulated demand preview. Timers and hysteresis are skipped. Outputs stay in this tab.</p><div class="inputs"><label>BMS group · °C<input id="simCold" type="number" min="-40" max="80" value="'+simCold+'"></label><label>External group · °C<input id="simExt" type="number" min="-40" max="80" value="'+simExternal+'"></label><label class="flex"><input id="simLost" type="checkbox" '+(simDisconnected?"checked":"")+'>Disconnect external probes</label>'+
             '<label>JBD protection<select id="simProtection">'+
-            [[0,"None"],[32,"Charge too cold · 0x0020"],[128,"Discharge too cold · 0x0080"],[160,"Both too cold · 0x00A0"],[40,"Charge cold + pack undervoltage · 0x0028"]]
+            [[0,"None"],[32,"Charge too cold · 0x0020"],[128,"Discharge too cold · 0x0080"],[160,"Both too cold · 0x00A0"],[40,"Charge cold + pack UV · 0x0028"]]
               .map(([mask,label])=>'<option value="'+mask+'"'+(simProtection===mask?' selected':'')+'>'+label+'</option>').join("")+
             '</select></label></div>':'')+
           '<div class="actions"><button id="events">Event log</button><button id="journal">FRAM readings</button></div><pre style="white-space:pre-wrap;overflow-wrap:anywhere" id="eventList"></pre></div>'+
