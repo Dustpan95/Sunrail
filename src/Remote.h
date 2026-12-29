@@ -76,6 +76,8 @@ struct Remote {
     if (!strncmp(op,"victron.",8)) bus.live(doc.createNestedObject("data"));
     if (!strncmp(op,"bms.",4)) bus.battery(doc.createNestedObject("data"));
     if (!strncmp(op,"inverter.",9)) relay.report(cfg,doc.createNestedObject("data"));
+    if (!strncmp(op,"plant.",6) || !strncmp(op,"aux",3) || !strncmp(op,"heater.",7))
+      relay.reportPlant(doc.createNestedObject("data"),cfg,bus);
     send("response",doc);
   }
   template<class Send>
@@ -94,6 +96,8 @@ struct Remote {
     if (in) {
       if (!authenticate(*in,cfg)) ++refused;
       else {
+        if(!strncmp(op,"victron.",8) || !strncmp(op,"bms.",4))relay.log(
+          !strncmp(op,"victron.",8)?"mqtt victron":"mqtt bms");
         switch (dispatch(op,cfg,bus,relay,true)) {
         case Outcome::Read:
           answer("snapshot","Check quality and data age.",cfg,bus,relay,send);
@@ -101,6 +105,9 @@ struct Remote {
         case Outcome::Accepted:
           pending = true;
           answer("accepted","Checking device. Wait for readback.",cfg,bus,relay,send);
+          break;
+        case Outcome::PlantCommand:
+          answer("output","Request recorded. Check interlocks and live output.",cfg,bus,relay,send);
           break;
         case Outcome::Output:
           answer("output","Relay commanded. Inverter state unknown.",cfg,bus,relay,send);

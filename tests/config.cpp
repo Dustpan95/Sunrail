@@ -8,7 +8,7 @@ int main() {
   assert(c.load() && writes == 1);
   missingSpace = false;
   assert(strlen(c.apKey) >= 12 && strlen(c.admin) >= 12);
-  DynamicJsonDocument d(4096);
+  DynamicJsonDocument d(12288);
   c.write(d.to<JsonObject>());
   for (auto k : {"secret", "admin", "wifiKey", "apKey"})
     assert(!d.containsKey(k));

@@ -2,10 +2,12 @@
 #include "Config.h"
 #include "Acquisition.h"
 #include <atomic>
+#include "Plant.h"
 
 // Normally open dry contact. The timer callback runs independently of the
 // web server, UART polling and MQTT task. No output state is saved in NVS.
-struct Relay {
+struct Relay : Plant {
+  bool deferred=false;
   std::atomic<bool> active{false};
   bool ready = false;
   uint64_t lastPulse = 0;
@@ -23,7 +25,11 @@ struct Relay {
   const char *scheduleState = "waiting_clock";
   void tick(const Config &cfg, const Acquisition &bus, time_t utc,
             bool synced, bool blocked) {
-    if (!cfg.schedule || cfg.relayMode!=1 || !ready) return;
+    if(!ready || cfg.relayMode!=1)return;
+    if(shedNow && (active || resume)){
+      release();resume=deferred=false;scheduleState="shed";log("load shed");return;
+    }
+    if(!cfg.schedule)return;
     if (utc==lastUtc && synced && clockOK && !blocked) return;
     struct tm local{};
     clockOK = synced && utc>=1704067200 && localtime_r(&utc,&local);
@@ -44,39 +50,53 @@ struct Relay {
       resume = false;
       scheduleState = "restart_cancelled";
     }
-    if (key<=highMinute) return;
+    if(blocked || jump)deferred=false;
+    if (key<=highMinute && !deferred) return;
+    if(key<highMinute)return;
     highMinute = key;
     const bool quiet = cfg.offMinute < cfg.onMinute ?
         minute>=cfg.offMinute && minute<cfg.onMinute :
         minute>=cfg.offMinute || minute<cfg.onMinute;
     bool enter = quiet && !inside;
     inside = quiet;
-    if (enter && active && !blocked) {
+    if(!quiet)deferred=false;
+    if ((enter || deferred) && active && !blocked) {
+      if(cfg.plant.loadGuard && !unloaded){
+        deferred=true;scheduleState="waiting_load";return;
+      }
+      if(cfg.plant.feedback && (!sensed || !confirmed)){
+        deferred=false;scheduleState="feedback_blocked";return;
+      }
+      deferred=false;
+      log("scheduled off");
       release();
       resume = !jump;
       scheduleState = resume ? "quiet" : "restart_cancelled";
     } else if (!quiet && resume) {
       resume = false;
-      if (blocked || bus.writing() || !cfg.bms || !bus.bmsOK() ||
+      if ((cfg.plant.feedback && (!sensed || confirmed)) || shedNow ||
+          blocked || bus.writing() || !cfg.bms || !bus.bmsOK() ||
           bus.pack.series!=4 || bus.pack.protect || bus.pack.fets>3 ||
           !(bus.pack.fets & 2) || bus.pack.soc<cfg.restartSoc || bus.pack.soc>100) {
         scheduleState = "restart_blocked";
         return;
       }
+      log("scheduled on");
       drive(true);
       active = true;
       scheduleState = "armed";
-    } else if (!strcmp(scheduleState,"waiting_clock")) {
+    } else if (!strcmp(scheduleState,"waiting_clock") || (!quiet && !strcmp(scheduleState,"waiting_load"))) {
       scheduleState = active ? "armed" : "manual_off";
     }
   }
   bool operate(const Config &cfg, const char *op) {
     if (!ready || !cfg.relayMode) return false;
     if (cfg.relayMode==1) {
-      if (!strcmp(op,"inverter.on")) { drive(true); active=true; }
+      if (!strcmp(op,"inverter.on") && !shedNow) { drive(true); active=true; }
       else if (!strcmp(op,"inverter.off")) release();
       else return false;
-      resume = false;
+      resume = deferred = false;
+      log("manual inverter",active.load());
       scheduleState = active ? "armed" : "manual_off";
       return true;
     }
@@ -102,14 +122,16 @@ struct Relay {
     o["on_minute"] = cfg.onMinute;
     o["restart_soc"] = cfg.restartSoc;
     if (cfg.schedule) o["synced"] = clockOK;
-    o["inverter_on"] = nullptr; // No remote status input.
+    if(cfg.plant.feedback && sensed)o["inverter_on"]=confirmed;else o["inverter_on"]=nullptr;
   }
 };
 
-enum class Outcome { Rejected, Accepted, Output, Read };
+enum class Outcome { Rejected, Accepted, Output, Read, PlantCommand };
 inline Outcome dispatch(const char *op, const Config &cfg, Acquisition &bus,
                         Relay &relay, bool mqtt) {
   if (mqtt && !cfg.remote) return Outcome::Rejected;
+  if (!strcmp(op,"plant.read"))return Outcome::Read;
+  if (relay.command(op,cfg.plant,mqtt))return Outcome::PlantCommand;
   if (!strcmp(op,"victron.read") || !strcmp(op,"bms.read") ||
       !strcmp(op,"inverter.read")) return Outcome::Read;
   if (bus.writing()) return Outcome::Rejected;

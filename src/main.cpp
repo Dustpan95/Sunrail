@@ -3,6 +3,9 @@
 #include "Config.h"
 #include "EnergyStore.h"
 #include "Remote.h"
+#include "BoardIO.h"
+#include "Modbus.h"
+#include "Trust.h"
 #include <driver/gpio.h>
 #include <esp_timer.h>
 #include <esp_sntp.h>
@@ -33,6 +36,10 @@ uint32_t openedAt = 0;
 DNSServer dns;
 Firmware ota;
 Relay relay;
+BoardIO hardware;
+Modbus registers;
+Trust trust;
+std::atomic<bool> rtcUpdate{false},timeReady{false};
 std::atomic<bool> synced{false};
 Remote remote;
 esp_timer_handle_t releaseTimer = nullptr;
@@ -77,7 +84,10 @@ std::atomic<unsigned> drops{0}, published{0}, sessions{0};
 // Only this task touches the TCP client. DNS and broker timeouts must never
 // delay the acquisition loop. Config changes take effect only on reboot.
 void publisher(void *) {
-  WiFiClient tcp;
+  WiFiClient plain;
+  WiFiClientSecure secure;
+  if(cfg.plant.tls)secure.setCACert(trust.pem);
+  Client &tcp=cfg.plant.tls ? static_cast<Client&>(secure) : static_cast<Client&>(plain);
   PubSubClient client(tcp);
   client.setServer(cfg.host, cfg.port);
   client.setSocketTimeout(3);
@@ -101,7 +111,8 @@ void publisher(void *) {
     if (!WiFi.isConnected() || !client.connected()) {
       connected = false;
       tcp.stop();
-      if (!WiFi.isConnected()) {
+      if (!WiFi.isConnected() || (cfg.plant.tls && (!*trust.pem || !timeReady.load()))) {
+        if(cfg.plant.tls)brokerState=-10;
         delay(1000);
         continue;
       }
@@ -157,6 +168,9 @@ void commandTick() {
     });
 }
 void diag(JsonObject o) {
+  o["tls"]=bool(cfg.plant.tls);
+  o["ca_set"]=bool(*trust.pem);
+  o["clock_source"]=synced.load()?"ntp":hardware.rtcSeed?"rtc":"waiting";
   o["remote"] = cfg.remote;
   o["refused"] = remote.refused;
   relay.report(cfg,o.createNestedObject("relay"));
@@ -169,7 +183,7 @@ void diag(JsonObject o) {
   o["maintenance"] = maintenance;
   o["ota_open"] = canUpload();
   o["pending"] = ota.pending;
-  o["version"] = "0.6.0";
+  o["version"] = "0.7.0";
   o["slot"] = esp_ota_get_running_partition()->label;
   auto next = esp_ota_get_next_update_partition(nullptr);
   if (next)
@@ -211,6 +225,20 @@ void publishTick() {
                    drops++;
                    return false;
                  });
+  static unsigned prior=0;
+  static uint64_t at=0;
+  static uint32_t seq=0;
+  uint64_t t=uptimeMs();
+  if((session!=prior || seq!=relay.sequence || t-at>=uint64_t(cfg.period)*1000) &&
+     uxQueueSpacesAvailable(queueOut)>0){
+    static Message packet;
+    DynamicJsonDocument d(2048);
+    relay.reportPlant(d.to<JsonObject>(),cfg,bus);
+    if(packet.prepare("plant",d,session) && xQueueSend(queueOut,&packet,0)){
+      seq=relay.sequence;prior=session;at=t;
+    }
+  }
+
 }
 bool auth(bool post = false) {
   http.sendHeader("Cache-Control", "no-store");
@@ -249,6 +277,7 @@ void uploadPart(HTTPRaw &part) {
       ota.abort("Maintenance AP and login required.");
       return;
     }
+    hardware.allOff();
     ota.begin(http.clientContentLength());
   } else if (part.status == RAW_ABORTED)
     ota.abort("Upload cancelled.");
@@ -327,6 +356,32 @@ void setupWeb() {
   http.collectHeaders(fields, 2);
   http.addHandler(new UpdateHandler());
   http.on("/api/scan", HTTP_POST, scan);
+  http.on("/api/events",HTTP_GET,[]{
+    if(!auth())return;
+    DynamicJsonDocument d(6144);
+    relay.history(d.to<JsonArray>());
+    respond(d);
+  });
+  http.on("/api/journal",HTTP_GET,[]{
+    if(!auth())return;
+    DynamicJsonDocument d(6144);
+    auto rows=d.createNestedArray("rows");
+    d["head"]=hardware.journal.head;
+    int offset=http.arg("offset").toInt();
+    if(relay.framOK && offset>=0 && offset<1023)hardware.journal.page(rows,offset);
+    respond(d);
+  });
+  http.on("/api/ca",HTTP_POST,[]{
+    if(!auth(true))return;
+    if(!commandWindow() || !setupClient() || bus.writing()){
+      http.send(403,"text/plain","Use maintenance AP.");return;
+    }
+    if(!trust.store(http.arg("plain"))){
+      http.send(400,"text/plain","Expected one CA certificate in PEM, up to 3000 bytes.");return;
+    }
+    http.send(200,"text/plain","CA stored. Restarting with the existing settings.");
+    rebootAt=millis();
+  });
   http.on("/api/output", HTTP_POST, [] {
     if (!auth(true)) return;
     if (!commandWindow() || !setupClient()) {
@@ -345,7 +400,8 @@ void setupWeb() {
     const char *op=doc["op"];
     gate.challenge=0;
     Outcome r = dispatch(op,cfg,bus,relay,false);
-    if (r==Outcome::Accepted) http.send(202,"text/plain","Checking device. Wait for readback.");
+    if(r==Outcome::PlantCommand)http.send(200,"text/plain","Request recorded. Check interlocks and live status.");
+    else if (r==Outcome::Accepted) http.send(202,"text/plain","Checking device. Wait for readback.");
     else if (r==Outcome::Output) http.send(200,"text/plain","Relay commanded. Inverter state unknown.");
     else http.send(409,"text/plain","Check output settings, battery status and cooldown.");
   });
@@ -355,6 +411,7 @@ void setupWeb() {
     const int result = http.header("Content-Type") != "application/json" ? 400 :
         gate.submit(bus, commandWindow() && !bus.fet.busy() && setupClient(), cfg.bms,
                     body.c_str(), body.length());
+    if(result==202)relay.log("web charger");
     const char *message = "Expected enable and challenge.";
     if (result == 403) message = "Use the physically opened maintenance AP.";
     if (result == 409) message = "Check live links, battery permission and command status. Wait for refresh.";
@@ -393,7 +450,8 @@ void setupWeb() {
   http.on("/api/live", HTTP_GET, [] {
     if (!auth())
       return;
-    DynamicJsonDocument d(11264);
+    DynamicJsonDocument d(14336);
+    relay.reportPlant(d.createNestedObject("plant"),cfg,bus);
     bus.totals(d.createNestedObject("energy"));
     bus.live(d.createNestedObject("v"));
     bus.battery(d.createNestedObject("b"));
@@ -445,7 +503,7 @@ void setupWeb() {
   http.on("/api/config", HTTP_GET, [] {
     if (!auth())
       return;
-    DynamicJsonDocument d(2048);
+    DynamicJsonDocument d(6144);
     cfg.write(d.to<JsonObject>());
     respond(d);
   });
@@ -456,14 +514,17 @@ void setupWeb() {
       http.send(409, "text/plain", "Wait for boot confirmation or command completion.");
       return;
     }
-    DynamicJsonDocument d(3072);
+    DynamicJsonDocument d(8192);
     Config next = cfg;
-    if (http.arg("plain").length() > 2048 ||
+    if (http.arg("plain").length() > 3800 ||
         deserializeJson(d, http.arg("plain")) ||
         !next.read(d.as<JsonObject>())) {
       http.send(400, "text/plain",
                 "Check GPIOs, NTP host, limits, Wi-Fi and schedule. Scheduling needs a maintained relay and BMS.");
       return;
+    }
+    if(next.plant.tls && !*trust.pem){
+      http.send(400,"text/plain","Install a broker CA certificate first.");return;
     }
     if (next.outputsChanged(cfg) && !(commandWindow() && setupClient())) {
       http.send(403,"text/plain","Open the maintenance AP with BOOT before enabling controls or changing their wiring or destination.");
@@ -556,7 +617,7 @@ void network() {
     ap = false;
   }
   if (action.joined) {
-    sntp_set_time_sync_notification_cb([](struct timeval *) { synced = true; });
+    sntp_set_time_sync_notification_cb([](struct timeval *) { synced=true;rtcUpdate=true; });
     configTzTime(zones[cfg.timeZone], cfg.ntp);
     Serial.printf("Dashboard http://%s or http://%s.local\n",
                   WiFi.localIP().toString().c_str(), node.c_str());
@@ -598,6 +659,7 @@ void setup() {
     WiFi.begin(cfg.ssid, cfg.wifiKey);
   }
   bus.identifyBms = cfg.bms;
+  trust.load();
   setupRelay();
   network();
   setupWeb();
@@ -608,7 +670,7 @@ void setup() {
       replies = xQueueCreate(3,sizeof(Message));
     }
     if (!queueOut || (cfg.remote && (!queueIn || !replies)) ||
-        xTaskCreate(publisher, "mqtt", 7168, nullptr, 1, nullptr) != pdPASS)
+        xTaskCreate(publisher, "mqtt", 10240, nullptr, 1, nullptr) != pdPASS)
       brokerState = -9;
   }
 }
@@ -637,17 +699,26 @@ void loop() {
       input += c;
   }
   if (!ota.pending && cfg.relayMode && !relay.ready && !relay.drive) setupRelay();
+  if(!hardware.initialized && !ota.pending)hardware.begin(cfg.plant,relay);
   bus.tick(cfg.bms, remote.pending ? (mqttWindow() && remote.session==sessions.load()) : commandWindow());
   network();
   static uint32_t lastMeter = 0;
   if (millis() - lastMeter >= 100) {
     lastMeter = millis();
+    bool paused=ota.pending || ota.receiving || ota.ready || rebootAt;
+    if(hardware.initialized && !paused)hardware.read(cfg.plant,relay,bus,rtcUpdate.exchange(false));
+    timeReady=synced.load() || hardware.rtcSeed;
+    relay.sample(cfg,bus,paused,relay.active.load(),relay.resume);
+    hardware.drive(relay,paused);
+    if(!paused)hardware.journal.save(relay,bus);
     timeval tv{};
     gettimeofday(&tv, nullptr);
-    relay.tick(cfg, bus, tv.tv_sec, synced.load(),
+    relay.tick(cfg, bus, tv.tv_sec, timeReady.load(),
                maintenance || ota.pending || ota.receiving || ota.ready || rebootAt);
     bus.meterTick(uint64_t(tv.tv_sec) * 1000 + tv.tv_usec / 1000);
   }
+  registers.run(WiFi.isConnected() && !ap && !maintenance && !ota.pending &&
+                !ota.receiving && !ota.ready && !rebootAt,cfg,bus,relay);
   commandTick();
   publishTick();
   if (!ota.pending && !ota.receiving && !ota.ready)

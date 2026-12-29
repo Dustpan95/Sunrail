@@ -11,7 +11,8 @@ import time
 
 import paho.mqtt.client as mqtt
 
-OPS = ("victron.read", "victron.enable", "victron.disable", "bms.read",
+OPS = ("plant.read","plant.ack","heater.off","heater.auto","aux1.off","aux1.auto",
+       "aux1.hand","aux2.off","aux2.auto","aux2.hand","victron.read", "victron.enable", "victron.disable", "bms.read",
        "bms.charge_on", "bms.charge_off", "bms.discharge_on", "bms.discharge_off",
        "bms.charge_only", "bms.supply_only", "bms.both_on",
        "inverter.read", "inverter.on", "inverter.off", "inverter.pulse") + tuple(
@@ -32,6 +33,7 @@ def main():
     p.add_argument("--port", type=int, default=1883)
     p.add_argument("--root", default="solar")
     p.add_argument("--confirm", action="store_true", help="Authorize one write")
+    p.add_argument("--ca", help="Broker CA PEM for TLS with hostname verification")
     a = p.parse_args()
     if not a.operation.endswith(".read") and not a.confirm:
         p.error("Review the output and add --confirm for a single write.")
@@ -41,6 +43,8 @@ def main():
     if not a.root or any(c in a.root for c in "+# ") or a.root.endswith("/"):
         p.error("Invalid base topic")
     client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, reconnect_on_failure=False)
+    if a.ca:
+        client.tls_set(ca_certs=a.ca)
     if os.getenv("MQTT_USER"):
         client.username_pw_set(os.environ["MQTT_USER"], os.getenv("MQTT_PASSWORD"))
     inbox = queue.Queue(maxsize=24)

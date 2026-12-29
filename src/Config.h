@@ -3,9 +3,11 @@
 #include <ArduinoJson.h>
 #include <nvs.h>
 #include "Energy.h"
+#include "PlantConfig.h"
 #include <memory>
 #include <new>
 struct Config {
+  PlantConfig plant;
   char name[33] = "Solar station", ssid[33] = "", wifiKey[64] = "",
        host[81] = "", user[65] = "", secret[97] = "", topic[81] = "solar",
        admin[65] = "", apKey[64] = "";
@@ -19,7 +21,11 @@ struct Config {
   int relayPin = 25, relayMode = 0, pulseMs = 500;
   char commandKey[65] = {};
   bool outputsChanged(const Config &old) const {
-    return (schedule && (!old.schedule || offMinute!=old.offMinute ||
+    return !plant.same(old.plant) ||
+      ((plant.outputs() || plant.modbus || plant.tls || plant.shed || plant.feedback) &&
+       (bms!=old.bms || brx!=old.brx || btx!=old.btx || vrx!=old.vrx || vtx!=old.vtx ||
+        strcmp(ssid,old.ssid) || strcmp(host,old.host) || port!=old.port)) ||
+      (schedule && (!old.schedule || offMinute!=old.offMinute ||
           onMinute!=old.onMinute || restartSoc!=old.restartSoc ||
           timeZone!=old.timeZone || strcmp(ntp,old.ntp) || bms!=old.bms ||
           brx!=old.brx || btx!=old.btx || strcmp(ssid,old.ssid))) ||
@@ -35,6 +41,8 @@ struct Config {
           vrx!=old.vrx || vtx!=old.vtx || brx!=old.brx || btx!=old.btx));
   }
   void write(JsonObject o, bool privateFields = false) const {
+    if (!privateFields || !plant.same(PlantConfig{}))
+      plant.write(o.createNestedObject("plant"));
     o["name"] = name;
     o["ssid"] = ssid;
     o["host"] = host;
@@ -155,6 +163,12 @@ struct Config {
         (*commandKey && strlen(commandKey)<32)) return false;
     for (auto k=commandKey; *k; ++k)
       if (*k < 33 || *k > 126) return false;
+    if(o.containsKey("plant") && (!o["plant"].is<JsonObject>() || !plant.read(o["plant"]))) return false;
+    if(((plant.outputs() || plant.shed) && !bms) ||
+       ((plant.feedback || plant.shed) && relayMode!=1) ||
+       (plant.loadGuard && !schedule) ||
+       (plant.shed && schedule && restartSoc<=plant.reserve) ||
+       (plant.auxRemote && !remote) || (plant.tls && !*host))return false;
     int pins[] = {vrx, vtx, brx, btx, relayPin};
     for (int i = 0; i < 5; i++) {
       bool safe = false;
@@ -164,6 +178,7 @@ struct Config {
       if (!safe)
         return false;
       if (i==4 && !relayMode) continue;
+      if (plant.reserved(pins[i])) return false;
       for (int j = 0; j < i; j++)
         if (pins[i] == pins[j])
           return false;
@@ -183,13 +198,13 @@ struct Config {
             !*before.secret || !*secret || strlen(edit["secret"] | ""));
   }
   bool store() const {
-    DynamicJsonDocument doc(3072);
+    DynamicJsonDocument doc(8192);
     write(doc.to<JsonObject>(), true);
     if (doc.overflowed() || !doc.is<JsonObject>())
       return false;
     String json;
     serializeJson(doc, json);
-    if (!json.length() || json.length()>2048 || json.length() != measureJson(doc))
+    if (!json.length() || json.length()>3800 || json.length() != measureJson(doc))
       return false;
     nvs_handle_t h;
     if (nvs_open("sunrail", NVS_READWRITE, &h) != ESP_OK)
@@ -226,7 +241,7 @@ struct Config {
       return false;
     size_t size = 0;
     rc = nvs_get_str(h, "config", nullptr, &size);
-    if (rc != ESP_OK || size < 3 || size > 2049) {
+    if (rc != ESP_OK || size < 3 || size > 3801) {
       nvs_close(h);
       return rc == ESP_ERR_NVS_NOT_FOUND && !pending && resetKey();
     }
@@ -235,7 +250,7 @@ struct Config {
     nvs_close(h);
     if (!ok)
       return false;
-    DynamicJsonDocument doc(3072);
+    DynamicJsonDocument doc(8192);
     Config next;
     const char *record = json.get();
     if (deserializeJson(doc, record) || !next.read(doc.as<JsonObject>()))
