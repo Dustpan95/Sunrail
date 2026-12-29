@@ -22,6 +22,29 @@ int main() {
     return t.read(d.as<JsonObject>());
   };
   assert(ok());
+  assert(!c.schedule && c.limitCap==0 && c.offMinute==60 && c.onMinute==240);
+  d["schedule"]=true; assert(!ok());
+  d["relayMode"]=1;
+  d["ssid"]="example";
+  d["limitCap"]=20;
+  Config armed = c;
+  assert(armed.read(d.as<JsonObject>()) && armed.outputsChanged(c));
+  d["ntp"]="local.example";
+  Config scheduleChange=armed;
+  assert(scheduleChange.read(d.as<JsonObject>()) && scheduleChange.outputsChanged(armed));
+  for (auto key:{"offMinute","onMinute","limitCap","restartSoc"}) {
+    int originalValue=d[key];
+    for(int v:{-1,1440}) { d[key]=v; assert(!ok()); }
+    d[key]="15"; assert(!ok()); d[key]=originalValue;
+  }
+  d["onMinute"]=60; assert(!ok()); d["onMinute"]=240;
+  d["relayMode"]=2; assert(!ok()); d["relayMode"]=1;
+  d["limitCap"]=31; assert(!ok()); d["limitCap"]=30;
+  d["restartSoc"]=0; assert(!ok()); d["restartSoc"]=100;
+  d["bms"]=false; assert(!ok()); d["bms"]=true; assert(ok());
+  assert(!deserializeJson(d,response));
+  for(auto k:{"schedule","offMinute","onMinute","restartSoc","limitCap"}) d.remove(k);
+  assert(ok());
   assert(d["inverterEfficiency"] == 90);
   d.remove("inverterEfficiency");
   Config legacy = c;

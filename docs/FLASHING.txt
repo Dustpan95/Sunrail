@@ -1,4 +1,4 @@
-Sunrail 0.5.0 | Classic ESP32-WROOM-32, 4 MiB | Bench candidate
+Sunrail 0.6.0 | Classic ESP32-WROOM-32, 4 MiB | Bench candidate
 Read docs/Build.md and docs/Updates.md before powering equipment.
 Keep a private backup. Disconnect serial equipment for initial commissioning.
 Check both files from the firmware directory with sha256sum -c SHA256SUMS.

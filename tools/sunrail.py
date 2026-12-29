@@ -13,7 +13,9 @@ import paho.mqtt.client as mqtt
 
 OPS = ("victron.read", "victron.enable", "victron.disable", "bms.read",
        "bms.charge_on", "bms.charge_off", "bms.discharge_on", "bms.discharge_off",
-       "inverter.read", "inverter.on", "inverter.off", "inverter.pulse")
+       "bms.charge_only", "bms.supply_only", "bms.both_on",
+       "inverter.read", "inverter.on", "inverter.off", "inverter.pulse") + tuple(
+           f"victron.limit.{amps}" for amps in range(1, 31))
 
 
 def signed(key, nonce, op):

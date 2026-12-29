@@ -1,4 +1,4 @@
-# Telemetry contract · v0.5.0
+# Telemetry contract · v0.6.0
 
 See [signed commands and response topics](MQTT-Control.md) for optional control. Use a unique base topic per gateway. The default is `solar`. All data messages are non-retained QoS 0. The status marker is retained, with a QoS 1 Last Will. A successful local send does not prove that a subscriber received the message. Expire data at the consumer after at least three publish periods and check each payload's quality. Broker reconnect immediately schedules current live data and diagnostics, followed by a history pass. There is no persistent real-time queue.
 
@@ -82,4 +82,6 @@ Use [the maintenance procedure](Control.md). An authenticated maintenance AP cli
 HTTP 202 starts checks. Only the subsequent `control.status` reports the outcome. Inspect `control.busy`, `v.mode`, `v.stage` and `v.out_a` before proceeding. A 400 indicates malformed input, 403 indicates missing authorization or wrong interface and 409 indicates a stale challenge, unavailable telemetry, battery block, busy transaction or cooldown. Never automatically retry. The AP and physical button complement HTTP authentication. HTTP itself is unencrypted.
 
 
-POST /api/output accepts a supported BMS or inverter operation in `op` and the numeric local challenge under the same maintenance and authentication checks. It uses a different challenge from MQTT. Check `control.bms_status`, `b.fets` and `d.relay` after submission. With BMS polling enabled, `b.model` is the last queried hardware name when available. A new identity check is mandatory before switching.
+POST /api/output accepts a commissioned `victron.limit.N`, supported BMS or inverter operation in `op` and the numeric local challenge under the same maintenance and authentication checks. It uses a different challenge from MQTT. Check `control.bms_status`, `b.fets` and `d.relay` after submission. With BMS polling enabled, `b.model` is the last queried hardware name when available. A new identity check is mandatory before switching.
+
+The [operation table](MQTT-Control.md) applies to both device control surfaces. Check `control.status` and `v.limit_a` after a current change. The MQTT control announcement adds `limit_cap_a`. HTTP configuration uses `limitCap`, `schedule`, `offMinute`, `onMinute` and `restartSoc`. Times are local minutes from midnight (0–1439), with distinct endpoints. The restart threshold is 1–100 percent. The live diagnostics relay object reports `schedule`, `schedule_state`, `restart_pending`, `off_minute`, `on_minute`, `restart_soc` and, when enabled, `synced`. This flag records a valid sync this boot, including offline holdover. See [schedule behavior](Control.md#daily-inverter-schedule).

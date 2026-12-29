@@ -13,12 +13,19 @@ struct Config {
   bool bms = true, remote = false, veWrite = false, bmsWrite = false;
   bool relayWrite = false, relayLow = false;
   int inverterEfficiency = 90, timeZone = 0;
-  bool sunday = true;
+  bool sunday = true, schedule = false;
+  int offMinute = 60, onMinute = 240, restartSoc = 25, limitCap = 0;
   char ntp[128] = "pool.ntp.org";
   int relayPin = 25, relayMode = 0, pulseMs = 500;
   char commandKey[65] = {};
   bool outputsChanged(const Config &old) const {
-    return (remote && !old.remote) || (veWrite && !old.veWrite) ||
+    return (schedule && (!old.schedule || offMinute!=old.offMinute ||
+          onMinute!=old.onMinute || restartSoc!=old.restartSoc ||
+          timeZone!=old.timeZone || strcmp(ntp,old.ntp) || bms!=old.bms ||
+          brx!=old.brx || btx!=old.btx || strcmp(ssid,old.ssid))) ||
+      (limitCap && (limitCap!=old.limitCap || bms!=old.bms ||
+          vrx!=old.vrx || vtx!=old.vtx || brx!=old.brx || btx!=old.btx)) ||
+      (remote && !old.remote) || (veWrite && !old.veWrite) ||
       (bmsWrite && !old.bmsWrite) || (relayWrite && !old.relayWrite) ||
       strcmp(commandKey, old.commandKey) ||
       (relayMode && (relayMode!=old.relayMode || relayPin!=old.relayPin ||
@@ -39,6 +46,11 @@ struct Config {
     o["ntp"] = ntp;
     o["timeZone"] = timeZone;
     o["sunday"] = sunday;
+    o["schedule"] = schedule;
+    o["offMinute"] = offMinute;
+    o["onMinute"] = onMinute;
+    o["restartSoc"] = restartSoc;
+    o["limitCap"] = limitCap;
     o["vrx"] = vrx;
     o["vtx"] = vtx;
     o["brx"] = brx;
@@ -115,9 +127,9 @@ struct Config {
     btx = o["btx"] | -1;
     bms = o["bms"] | false;
     if (!field(o, "commandKey", commandKey, true)) return false;
-    for (auto key : {"remote","veWrite","bmsWrite","relayWrite","relayLow","clearKey"})
+    for (auto key : {"schedule","remote","veWrite","bmsWrite","relayWrite","relayLow","clearKey"})
       if (o.containsKey(key) && !o[key].is<bool>()) return false;
-    for (auto key : {"relayMode","relayPin","pulseMs"})
+    for (auto key : {"relayMode","relayPin","pulseMs","offMinute","onMinute","restartSoc","limitCap"})
       if (o.containsKey(key) && !o[key].is<int>()) return false;
     if (o["clearKey"] == true) commandKey[0]=0;
     remote = o["remote"] | remote;
@@ -128,6 +140,15 @@ struct Config {
     relayMode = o["relayMode"] | relayMode;
     relayPin = o["relayPin"] | relayPin;
     pulseMs = o["pulseMs"] | pulseMs;
+    schedule = o["schedule"] | schedule;
+    offMinute = o["offMinute"] | offMinute;
+    onMinute = o["onMinute"] | onMinute;
+    restartSoc = o["restartSoc"] | restartSoc;
+    limitCap = o["limitCap"] | limitCap;
+    if (offMinute<0 || offMinute>=1440 || onMinute<0 || onMinute>=1440 ||
+        offMinute==onMinute || restartSoc<1 || restartSoc>100 ||
+        limitCap<0 || limitCap>30 || (limitCap && !bms) ||
+        (schedule && (relayMode!=1 || !bms || !*ssid))) return false;
     if (relayMode<0 || relayMode>2 || pulseMs<100 || pulseMs>5000 ||
         (remote && (!*host || strlen(commandKey)<32)) ||
         (bmsWrite && !bms) || (relayWrite && !relayMode) ||
@@ -168,7 +189,7 @@ struct Config {
       return false;
     String json;
     serializeJson(doc, json);
-    if (!json.length() || json.length() != measureJson(doc))
+    if (!json.length() || json.length()>2048 || json.length() != measureJson(doc))
       return false;
     nvs_handle_t h;
     if (nvs_open("sunrail", NVS_READWRITE, &h) != ESP_OK)

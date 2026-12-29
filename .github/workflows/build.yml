@@ -24,10 +24,16 @@ jobs:
             .pio/build/esp32dev/bootloader.bin
             .pio/build/esp32dev/partitions.bin
             .pio/build/esp32dev/Sunrail-WROOM.sru
+      - name: Loopback broker with simulated UARTs and GPIO
+        run: |
+          python -m venv /tmp/loopback
+          /tmp/loopback/bin/pip install amqtt==0.11.3 paho-mqtt==2.1.0
+          c++ -std=c++14 -Itests/stubs -Iinclude -Isrc -I.pio/libdeps/esp32dev/ArduinoJson/src tests/outputs.cpp -lcrypto -o /tmp/sunrail-output-test
+          /tmp/loopback/bin/python tests/broker.py /tmp/sunrail-output-test
       - run: python tools/release.py
       - uses: actions/upload-artifact@v4
         with:
-          name: Sunrail-0.5.0
+          name: Sunrail-0.6.0
           path: dist/
           include-hidden-files: true
           if-no-files-found: error

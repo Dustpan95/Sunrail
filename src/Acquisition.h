@@ -39,11 +39,11 @@ struct Acquisition {
   bool chargeAllowed(bool bms) const {
     return !bms || (bmsOK() && !pack.protect && (pack.fets & 1));
   }
-  void modeSample(int mode) {
+  void settingSample(uint16_t id, int raw) {
     for (int j = 0; j < NR; ++j)
-      if (regs[j].id == 0x0200) {
-        samples[j].value = mode;
-        samples[j].flag = mode < 0 ? -1 : 0;
+      if (regs[j].id == id) {
+        samples[j].value = id==0xEDF0 ? raw/10.0 : raw;
+        samples[j].flag = raw < 0 ? -1 : 0;
         samples[j].at = uptimeMs();
       }
   }
@@ -192,8 +192,9 @@ struct Acquisition {
         ve.bad++;
       if (r != 1) continue;
       if (control.inFlight) {
+        uint16_t id = control.id();
         int mode = control.reply(decoder.bytes, decoder.n);
-        if (mode >= 0) modeSample(mode);
+        if (mode >= 0) settingSample(id,mode);
       } else
         reply();
     }
@@ -213,9 +214,10 @@ struct Acquisition {
       if (control.busy()) {
         char buf[12];
         auto request = control.request(uptimeMs(), armed && veOK(),
-                                       chargeAllowed(bmsEnabled), buf);
+                                       chargeAllowed(bmsEnabled) && (!control.limit ||
+                                       (bmsEnabled && pack.series==4 && pack.fets<=3)), buf);
         if (request) {
-          if (control.step == ChargerControl::Write) modeSample(-1);
+          if (control.step == ChargerControl::Write) settingSample(control.id(),-1);
           Serial2.print(request);
         }
         return;

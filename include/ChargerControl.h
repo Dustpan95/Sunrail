@@ -2,10 +2,13 @@
 #include "Protocol.h"
 
 // One transaction owns UART2 between normal polls. No command queue or replay.
-// Only the two literal device-mode frames below can change the charger.
+// Allow only the software switch and an explicitly commissioned 100/30 limit.
 struct ChargerControl {
-  enum Step { Idle, Identify, Ping, Mask, Mode, State, Fault, Reason, Write, Verify };
+  enum Step { Idle, Identify, Ping, Mask, Mode, State, Fault, Reason, Network, Limit, Write, Verify };
   Step step = Idle;
+  uint16_t limit = 0; // tenths of an amp, zero selects a switch transaction
+  uint64_t lastLimitWrite = 0;
+  char frame[16] = {};
   bool verified = false, inFlight = false, written = false, enable = false;
   uint64_t started = 0, dispatched = 0;
   const char *status = "No command since startup.";
@@ -19,9 +22,16 @@ struct ChargerControl {
       return false;
     started = now;
     enable = on;
+    limit = 0;
     verified = written = inFlight = false;
     step = Identify;
     status = "Checking charger identity and permissions.";
+    return true;
+  }
+  bool startLimit(int amps, int cap, uint64_t now) {
+    if (amps<1 || amps>cap || cap>30 ||
+        (lastLimitWrite && now-lastLimitWrite<60000) || !start(false,now)) return false;
+    limit = amps*10;
     return true;
   }
   void stop(const char *reason, bool success=false) {
@@ -36,6 +46,9 @@ struct ChargerControl {
   }
   uint16_t id() const {
     switch (step) {
+    case Network: return 0x200E;
+    case Limit: return 0xEDF0;
+    case Write: case Verify: return limit ? 0xEDF0 : 0x0200;
     case Mask: return 0x0202;
     case State: return 0x0201;
     case Fault: return 0xEDDA;
@@ -57,19 +70,26 @@ struct ChargerControl {
     if (step == Identify) return ":451\n";
     if (step == Ping) return ":154\n";
     if (step == Write) {
-      if (enable && !chargeAllowed) {
-        stop("Enable blocked. Check the battery link, protection and charge FET.");
+      if ((enable || limit) && !chargeAllowed) {
+        stop("Write blocked. Check the battery link, protection and charge FET.");
         return nullptr;
       }
       written = true;
       status = "Write sent. Waiting for independent readback.";
+      if (limit) {
+        lastLimitWrite = now;
+        unsigned lo = limit & 255, hi = limit >> 8;
+        snprintf(frame,sizeof frame,":8F0ED00%02X%02X%02X\n",lo,hi,
+                 (0x55-8-0xf0-0xed-lo-hi)&255);
+        return frame;
+      }
       return enable ? ":8000200014A\n" : ":80002000447\n";
     }
     wire::get(buf, id());
     return buf;
   }
   // Called only for checksum-validated frames. Ignore asynchronous messages.
-  // Return a validated mode when available, otherwise -1.
+  // Return a validated switch value or raw limit for the acquisition cache.
   int reply(const uint8_t *b, int n) {
     if (!inFlight || n < 2) return -1;
     if (b[0] == 3 || b[0] == 4) {
@@ -92,10 +112,25 @@ struct ChargerControl {
     } else {
       if (n < 5 || b[0] != (step == Write ? 8 : 7) || wire::le(b+1) != id())
         return -1;
-      if (b[3] || n != ((step == Mask || step == Reason) ? 9 : 6)) {
-        stop(written ? "Write unverified. Check device mode."
+      const bool current = id()==0xEDF0;
+      if (b[3] || n != (current ? 7 : (step == Mask || step == Reason) ? 9 : 6)) {
+        stop(written ? "Write unverified. Inspect charger."
                      : "Invalid or rejected register response. No write.");
         return -1;
+      }
+      if (current) {
+        const auto amps = wire::le(b+4);
+        if (step==Write) {
+          if (amps!=limit) stop("Current acknowledgement mismatch.");
+          else step = Verify;
+        } else if (step==Verify) {
+          if (amps==limit) stop("Maximum current verified.",true);
+          else stop("Current readback mismatch.");
+        } else if (amps>300) stop("Unexpected current setting.");
+        else if (amps==limit) stop("Current already set. No write.",true);
+        else step = Write;
+        inFlight = false;
+        return b[0]==7 && amps<=300 ? amps : -1;
       }
       const auto value = b[4];
       const uint8_t target = enable ? 1 : 4;
@@ -106,19 +141,25 @@ struct ChargerControl {
         break;
       case Mode:
         if (value != 1 && value != 4) stop("Unrecognized device mode.");
-        else if (value == target) stop("Already in requested mode. No write.",true);
+        else if (!limit && value == target) stop("Already in requested mode. No write.",true);
         else step = State;
         break;
       case State:
         if (value == 250 || value == 252 || value == 255)
           stop("Charger blocked, externally controlled or unavailable.");
+        else if (limit && value!=0 && value!=3 && value!=4 && value!=5)
+          stop("Change current only at idle, bulk, absorption or float.");
         else if (enable && value != 0)
           stop("Enable blocked. Charger is not idle.");
-        else step = enable ? Fault : Write;
+        else step = (enable || limit) ? Fault : Write;
         break;
       case Fault:
-        if (value) stop("Enable blocked by charger error.");
-        else step = Reason;
+        if (value) stop("Write blocked by charger error.");
+        else step = limit ? Network : Reason;
+        break;
+      case Network:
+        if (value) stop("Current changes require a standalone charger.");
+        else step = Limit;
         break;
       case Reason:
         // Only lack of sunlight and the software switch may explain idle.

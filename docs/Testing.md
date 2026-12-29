@@ -1,4 +1,10 @@
-# Sunrail 0.5.0 regression report
+# Sunrail 0.6.0 regression report
+
+Host tests exercise scheduled shutdown, manual cancellation, reboot, SOC and protection interlocks, missing or discontinuous time, midnight and both US Central DST transitions. Mock UART tests exercise three paired FET targets, current caps, standalone checks, dropped and mismatched replies and the readback cache. The full-length settings fixture used 1,706 bytes within the 2,048-byte storage limit. CI also tests the simulated dashboard and loopback MQTT client.
+
+Hardware checks remain open. Verify the inverter remote interface independently before connecting a relay. On an isolated bench confirm NTP, Wi-Fi recovery after maintenance, reset behavior, actual FETs and charger readback, free heap and OTA rollback. No bench result here certifies automatic restart for a connected load.
+
+## Previous baseline · 0.5.0
 
 The host suite tested a 120 W load for an hour, a change to 240 W, the oldest partial minute expiring after an outage, and a mid-day efficiency change across a mock restart. It verified rolling, daily, yesterday, Sunday week and first-of-month boundaries, Monday selection, 23/25-hour Central days, bad time, NVS faults and the serialized MQTT snapshot. The meter record used 1,648 host bytes. A full settings record used 1,630 bytes. The simulated 24-hour MQTT test consumed 263,424 messages with 24 reconnects and no unexpected drops.
 
@@ -41,12 +47,12 @@ python tools/release.py
 
 Packaging exports the Git index and checks the embedded dashboard, application digest, slot limits and OTA payload. Move any previous dist/Sunrail directory before packaging. The [Firmware workflow](../.github/workflows/build.yml) runs the host tests under AddressSanitizer and UndefinedBehaviorSanitizer. Review both firmware and browser jobs for the same commit. The [Pages workflow](../.github/workflows/pages.yml) deploys only the generated static site.
 
-### Optional broker integration
+### Broker integration
 
 Run in a clean Python environment. The adapter binds a temporary broker to loopback and uses synthetic inputs only.
 
 ```sh
-python -m pip install amqtt==0.12.2 paho-mqtt==2.2.0
+python -m pip install amqtt==0.11.3 paho-mqtt==2.1.0
 c++ -std=c++14 -Itests/stubs -Iinclude -Isrc -I.pio/libdeps/esp32dev/ArduinoJson/src tests/outputs.cpp -lcrypto -o /tmp/sunrail-output-test
 python tests/broker.py /tmp/sunrail-output-test
 ```

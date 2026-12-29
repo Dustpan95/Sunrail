@@ -46,7 +46,8 @@ struct Rig {
     Serial2.input(response);
     a.tick(true, armed);
     if (Serial2.sent.substr(0,2) == ":8") {
-      assert(Serial2.sent == setOn || Serial2.sent == setOff);
+      assert(Serial2.sent == setOn || Serial2.sent == setOff ||
+             Serial2.sent == packet(8,{240,237,0,44,1}));
       writes++;
     }
     assert(Serial1.sent.empty() || uint8_t(Serial1.sent[1]) == 0xa5);
@@ -74,7 +75,41 @@ struct Rig {
     assert(c.written && c.busy() && writes==1);
   }
 };
+void limitTest() {
+  for (int scenario=0;scenario<10;++scenario) {
+    Rig r;
+    r.a.pack.series=4;
+    assert(!r.c.startLimit(30,0,clockMs));
+    assert(!r.c.startLimit(30,29,clockMs));
+    assert(r.c.startLimit(30,30,clockMs));
+    assert(r.tick()==":451\n");
+    r.tick(identity); r.tick(ping); r.tick(mask); r.tick(on);
+    r.tick(scenario==1 ? packet(7,{1,2,0,7}) : bulk);
+    if(r.c.busy()) r.tick(scenario==2 ? packet(7,{218,237,0,17}) : healthy);
+    if(r.c.busy()) r.tick(packet(7,{14,32,0,scenario==3 ? 1:0}));
+    if(scenario==4) r.a.pack.protect=1;
+    const auto wanted=packet(7,{240,237,0,44,1});
+    const auto before=packet(7,{240,237,0,150,0});
+    if(r.c.busy()) r.tick(scenario==5?wanted:scenario==6?packet(7,{240,237,0,0}):before);
+    if (scenario>=1 && scenario<=6) {
+      assert(!r.c.busy() && !r.writes && r.c.verified==(scenario==5));
+      continue;
+    }
+    assert(r.c.written && r.writes==1);
+    if(scenario==7) r.tick("",true,351);
+    else r.tick(packet(8,{240,237,0,scenario==8?43:44,1}));
+    if(r.c.busy()) r.tick(scenario==9?before:wanted);
+    assert(!r.c.busy() && r.c.verified==(scenario==0) && r.writes==1);
+    DynamicJsonDocument doc(4608);
+    r.a.live(doc.to<JsonObject>());
+    if(!scenario) assert(doc["limit_a"]==30);
+    if(scenario==7 || scenario==8) assert(doc["limit_a"].isNull());
+    if(scenario==9) assert(doc["limit_a"]==15);
+  }
+  std::cout<<"Current limit: write, no-op, preflight, permission, timeout and mismatched replies passed.\n";
+}
 void gateTest() {
+  limitTest();
   Rig r;
   CommandGate gate;
   auto post = [&](const char *body, bool local=true) {

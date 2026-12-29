@@ -7,7 +7,7 @@ struct BmsControl {
   enum Phase { Idle, Identity, Before, Settle, Verify };
   Phase phase = Idle;
   bool sent = false, enable = false, written = false, verified = false;
-  uint8_t bit = 0, target = 0;
+  uint8_t bit = 0, target = 0, profile = 0;
   uint64_t started = 0, at = 0;
   const char *status = "No BMS command.";
   char model[49] = {};
@@ -29,10 +29,16 @@ struct BmsControl {
         (started && now-started < 5000)) return false;
     sent = written = verified = false;
     bit = which;
+    profile = 0;
     enable = on;
     started = now;
     phase = Identity;
     status = "Checking BMS identity.";
+    return true;
+  }
+  bool startProfile(uint8_t desired, uint64_t now) {
+    if (desired<1 || desired>3 || !start(1,true,now)) return false;
+    profile = desired;
     return true;
   }
   void stop(const char *message, bool ok=false) {
@@ -81,10 +87,10 @@ struct BmsControl {
       else stop("FET mismatch or protection active. Check BMS.");
     } else if (pack.protect) {
       stop("Battery protection active. No write.");
-    } else if (bool(pack.fets & bit)==enable) {
+    } else if (profile ? pack.fets==profile : bool(pack.fets & bit)==enable) {
       stop("Already in requested FET state. No write.",true);
     } else {
-      target = pack.fets ^ bit;
+      target = profile ? profile : pack.fets ^ bit;
       const uint8_t inhibit = target ^ 3;
       const uint16_t sum = uint16_t(0 - (0xe1+2+inhibit));
       const uint8_t frame[] = {0xdd,0x5a,0xe1,2,0,inhibit,uint8_t(sum>>8),uint8_t(sum),0x77};

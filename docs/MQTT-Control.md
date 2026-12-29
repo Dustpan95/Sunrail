@@ -1,4 +1,4 @@
-# Signed MQTT controls · Sunrail 0.5.0
+# Signed MQTT controls · Sunrail 0.6.0
 
 The gateway publishes telemetry without any command subscription by default. Enabling signed requests adds one subscription and two non-retained response topics. This is a bench candidate. No controller, BMS or inverter has been switched during development.
 
@@ -27,11 +27,13 @@ python tools/sunrail.py --host BROKER --root solar inverter.pulse --confirm
 |---|---|
 | victron.read | Latest controller snapshot including freshness, PV, output and charger mode |
 | victron.enable / victron.disable | Change the software switch and verify the mode |
+| victron.limit.N | Set whole amps from 1 to the locally commissioned ceiling, e.g. `victron.limit.15` for 15 A. Both the ceiling and MQTT charger permission are required. Verify `limit_a`. |
+| bms.charge_only / bms.supply_only / bms.both_on | Set both FETs together. Expected `fets` values are 1, 2 and 3 respectively. Charge only can cut power to the gateway. |
 | bms.read | Latest basic pack and cell measurements, model when available |
 | bms.charge_on / bms.charge_off | Request one charge FET state, preserving the observed discharge state |
 | bms.discharge_on / bms.discharge_off | Request one discharge FET state, preserving the observed charge state |
-| inverter.read | Relay mode, driver readiness, commanded contact and pulse length |
-| inverter.on / inverter.off | Energize or release the maintained relay |
+| inverter.read | Relay mode, readiness, contact, pulse length, schedule state, times, minimum SOC and pending restart |
+| inverter.on / inverter.off | Energize or release the maintained relay. OFF cancels scheduled restoration |
 | inverter.pulse | One momentary press with automatic release |
 
 Reads return the latest acquisition snapshot. Check `data.ok` for the charger and BMS. Individual values expire as described in [Telemetry](Telemetry.md). There is no unrestricted register write, protection reset or settings upload over MQTT.

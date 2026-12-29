@@ -1440,6 +1440,8 @@
         initial = true;
       let sending = false, simulatedOn = true, simulatedResult = "No simulated command yet.";
       let demoFets = 3, demoRelay = false, pulseTimer, outputMessage = "";
+      let demoLimit = 30, demoPending = false, demoBlocked = false;
+      const hhmm = m => [Math.floor(m/60),m%60].map(v=>String(v).padStart(2,"0")).join(":");
       function outputUI() {
         const el = $("#outputControl");
         if (!el || flashing) return;
@@ -1448,15 +1450,36 @@
         const allow = armed && !offline && !sending && !saving && !c.busy;
         const fetOK = allow && b.ok && b.series === 4 && !b.protect && c.bms_write;
         const fetLabel = (bit) => b.ok ? b.fets & bit ? "On" : "Off" : "Unknown";
+        const scheduleText = {
+          waiting_clock:"Waiting for NTP", manual_off:"Released · energize to arm",
+          armed:"Armed for the next shutdown", quiet:"Quiet hours · restart pending",
+          restart_cancelled:"Restart cancelled · manual start required",
+          restart_blocked:"Restart blocked · check BMS and start manually"
+        };
+        const setLimit = $("#setLimit");
+        setLimit.disabled = !(allow && C.limitCap && data.v.ok && b.ok &&
+          c.battery_ok && b.series===4 && !data.v.error);
+        $("#actualLimit").textContent = data.v.ok && data.v.limit_a!=null
+          ? "Charger setting · "+fmt(data.v.limit_a,1)+" A" : "Reading unavailable";
+        setLimit.onclick = () => {
+          const amps = +$("#amps").value;
+          if (!Number.isInteger(amps) || amps<1 || amps>C.limitCap)
+            return toast("Choose a whole amp value up to the commissioned ceiling.");
+          issue("victron.limit."+amps,"Store "+amps+" A as the maximum charge current");
+        };
         el.innerHTML = '<div class="box mt"><div class="row"><h2>Battery switches</h2>' +
           tag(demo ? "Simulation" : fetOK ? "Maintenance" : "Locked", !fetOK) + '</div>' +
           line("JBD identity", esc(b.model || "Awaiting identification")) +
           line("Charge FET",fetLabel(1)) + line("Discharge FET",fetLabel(2)) +
           '<div class="actions"><button id="chargeFet"></button><button id="dischargeFet"></button></div>' +
+          '<p class="mt">Set both FETs together. Charge only disconnects discharge loads, possibly including this gateway.</p>' +
+          '<div class="actions" id="profiles"></div>' +
           '<p class="mt">' + esc(c.bms_status || "") + '</p></div>' +
           '<div class="box mt"><div class="row"><h2>Inverter remote</h2>' +
           tag(["Disabled","Maintained","Momentary"][r.mode] || "Unavailable", !r.ready) + '</div>' +
           line("Relay output", r.ready ? r.contact ? "Energized" : "Released" : "Unavailable") +
+          (r.schedule ? line(hhmm(r.off_minute)+" – "+hhmm(r.on_minute),scheduleText[r.schedule_state] || "Waiting") +
+            (demo ? '<div class="actions"><button id="simulateTime"></button></div>' : "") : "") +
           '<p>Inverter power is unconfirmed. A pulse may toggle either way.</p><div class="actions" id="relayActions"></div>' +
           '<p role="status" class="mt" id="relayResult"></p></div>';
         $("#relayResult").textContent = outputMessage;
@@ -1466,11 +1489,36 @@
           btn.disabled = !fetOK;
           btn.onclick = () => issue("bms."+key+(on?"_off":"_on"),btn.textContent);
         }
+        for (const [op,name,target] of [["charge_only","Charge only",1],["supply_only","Discharge only",2],["both_on","Both on",3]]) {
+          const btn=document.createElement("button");
+          btn.id="profile_"+op;
+          btn.disabled=!fetOK || b.fets===target;
+          btn.textContent=name;
+          btn.onclick=()=>issue("bms."+op,"Set both FETs to "+name);
+          $("#profiles").append(btn);
+        }
+        if (demo && r.schedule) {
+          const btn=$("#simulateTime");
+          btn.disabled=!demoPending && !demoRelay;
+          btn.textContent="Simulate "+hhmm(demoPending ? r.on_minute : r.off_minute);
+          btn.onclick=()=>{
+            if (demoPending) {
+              demoBlocked=!(b.ok && (b.fets & 2) && !b.protect && b.soc>=C.restartSoc);
+              demoRelay=!demoBlocked;
+              demoPending=false;
+            } else {
+              demoPending=demoRelay;
+              demoRelay=false;
+            }
+            outputMessage="Simulated schedule transition.";
+            data=fixture(count()); update();
+          };
+        }
         for (const op of r.mode===2 ? ["pulse"] : r.mode===1 ? ["on","off"] : []) {
           const btn = document.createElement("button");
           btn.id = "relay_"+op;
-          btn.disabled = !allow || !r.ready || (op==="on" ? r.contact : op==="pulse" ? r.contact : !r.contact);
-          btn.textContent = op==="pulse" ? "Pulse "+r.pulse_ms+" ms" : op==="on" ? "Energize relay" : "Release relay";
+          btn.disabled = !allow || !r.ready || (op==="on" ? r.contact : op==="pulse" ? r.contact : !r.contact && !r.restart_pending);
+          btn.textContent = op==="pulse" ? "Pulse "+r.pulse_ms+" ms" : op==="on" ? "Energize relay" : r.restart_pending ? "Cancel restart" : "Release relay";
           btn.onclick = () => issue("inverter."+op,btn.textContent);
           $("#relayActions").append(btn);
         }
@@ -1481,10 +1529,15 @@
           chargerUI();
           try {
             if (demo) {
-              if (op.startsWith("bms.")) {
+              if (op.startsWith("victron.limit.")) {
+                demoLimit=Number(op.split(".")[2]);
+                simulatedResult="Simulated · maximum current verified.";
+              } else if (op.startsWith("bms.")) {
                 const bit = op.startsWith("bms.charge") ? 1 : 2;
-                demoFets = op.endsWith("_on") ? demoFets | bit : demoFets & ~bit;
+                demoFets = ({"bms.charge_only":1,"bms.supply_only":2,"bms.both_on":3})[op]
+                  ?? (op.endsWith("_on") ? demoFets | bit : demoFets & ~bit);
               } else {
+                demoBlocked=demoPending=false;
                 demoRelay = op !== "inverter.off";
                 outputMessage = "Simulated · "+label;
                 if (op==="inverter.pulse") pulseTimer = setTimeout(()=>{
@@ -1760,7 +1813,13 @@
           );
         }
         view.innerHTML =
-          '<div id="chargerControl" class="box"></div><div id="outputControl"></div><form class="mt"><div class="box"><h2>Station & access</h2><div class="inputs">' +
+          '<div id="chargerControl" class="box"></div>' +
+          '<div class="box mt"><h2>Maximum charge current</h2><p id="actualLimit"></p>' +
+          '<div class="actions"><label>New limit · A<input id="amps" type="number" min="1" max="'+(C.limitCap || 0)+'" placeholder="Whole amps"></label>' +
+          '<button id="setLimit">Write to Victron</button></div><p>' +
+          (C.limitCap ? 'Ceiling '+C.limitCap+' A. Writes persist in charger flash. Use only for occasional changes.'
+            : 'Locked. Set a ceiling in Command permissions to allow changes.') +
+          '</p></div><div id="outputControl"></div><form class="mt"><div class="box"><h2>Station & access</h2><div class="inputs">' +
           field("Station name", "name", 32) +
           field(
             "New admin password · 12+ characters",
@@ -1795,15 +1854,23 @@
           '</select></label><label>Start of week<select name="sunday"><option value="true">Sunday at midnight</option><option value="false">Monday at midnight</option></select></label>' +
           '</div><p>Use a local time server for offline networks. Changing time zone starts new totals. Changing week start resets the week only.</p>' +
           '<p>Enter 1–100% for new AC estimates. This assumes the inverter is the only DC load. No remote or relay is required. DC totals and earlier readings stay unchanged.</p></div>' +
-          '<div class="box mt"><h2>Inverter relay</h2><p class="mt">Use an isolated dry contact on the remote input. Output starts released. Save to apply wiring changes.</p><div class="inputs">' +
+          '<div class="box mt"><h2>Inverter relay</h2><p class="mt">Only use a documented dry-contact input with an isolated driver. Output starts released. Save to apply wiring changes.</p><div class="inputs">' +
           '<label>Contact mode<select name="relayMode"><option value="0">Disabled</option><option value="1">Maintained · hold</option><option value="2">Momentary · pulse</option></select></label>' +
           field("Relay GPIO", "relayPin", 0, "pin") +
           field("Pulse width · ms", "pulseMs", 5000, "number",100) +
           field("Active-low relay driver", "relayLow", 0, "checkbox") +
+          '</div></div><div class="box mt"><h2>Daily inverter schedule</h2>' +
+          '<p>Requires independent gateway power, BMS polling and a verified maintained contact. Never use an unknown remote jack. Times follow the selected station time zone.</p><div class="inputs">' +
+          field("Enable scheduled shutdown and restart","schedule",0,"checkbox") +
+          '<label>Turn off<input required name="offMinute" type="time" value="'+hhmm(C.offMinute)+'"></label>' +
+          '<label>Restart<input required name="onMinute" type="time" value="'+hhmm(C.onMinute)+'"></label>' +
+          field("Minimum restart SOC · %","restartSoc",100,"number") +
+          '</div><p id="savingEstimate"></p><p>After saving, energize the relay manually to arm. A restart requires prior scheduled shutdown, synced time and healthy discharge. Manual OFF or reboot cancels it.</p><div>' +
           '</div></div><div class="box mt"><h2>Command permissions</h2><p class="mt">Open the maintenance AP to enable outputs or change command destinations. BMS control requires a matching four-cell SP04S020. MQTT requests use HMAC-SHA256.</p><div class="inputs">' +
           field("Allow BMS switching · local and signed MQTT", "bmsWrite",0,"checkbox") +
           field("Accept signed MQTT commands", "remote",0,"checkbox") +
-          field("Allow MQTT charger switching", "veWrite",0,"checkbox") +
+          field("Victron write ceiling · A (0 locks limit changes)","limitCap",30,"number",0) +
+          field("Allow MQTT charger switching and commissioned limits", "veWrite",0,"checkbox") +
           field("Allow MQTT inverter relay", "relayWrite",0,"checkbox") +
           field("Signing key · 32–64 printable ASCII, no spaces", "commandKey",64,"password") +
           field("Clear signing key","clearKey",0,"checkbox") +
@@ -1811,6 +1878,18 @@
           (demo ? "Apply to demo" : "Save and restart") +
           '</button><button type="button" id="cancel">Discard changes</button></div></form><div id="fw" class="box mt"></div>';
         let f = $("form");
+        function minutes(key) {
+          const [h,m]=f.elements[key].value.split(":").map(Number);
+          return h*60+m;
+        }
+        function estimate() {
+          const hours=((minutes("onMinute")-minutes("offMinute")+1440)%1440)/60;
+          $("#savingEstimate").textContent=hours ?
+            "At 0.75 A idle and 12.8 V, up to "+(hours*.75).toFixed(2)+" Ah · "+(hours*9.6).toFixed(1)+" Wh per typical night before relay and standby losses." :
+            "Choose different off and restart times.";
+        }
+        f.elements.onMinute.oninput=f.elements.offMinute.oninput=estimate;
+        estimate();
         f.elements.timeZone.value = String(C.timeZone ?? 0);
         f.elements.sunday.value = String(C.sunday ?? true);
         f.elements.relayMode.value = String(C.relayMode ?? 0);
@@ -1872,10 +1951,16 @@
           }
           let a = Object.fromEntries(new FormData(f));
           if (demo) a.ssid = f.elements.ssid.value;
-          for (let k of ["port", "period", "timeZone", "inverterEfficiency", "vrx", "vtx", "brx", "btx", "relayMode", "relayPin", "pulseMs"])
+          for (let k of ["port", "period", "timeZone", "inverterEfficiency", "vrx", "vtx", "brx", "btx", "relayMode", "relayPin", "pulseMs","restartSoc","limitCap"])
             a[k] = +a[k];
-          for (let k of ["bms", "clearSecret", "clearWifi","bmsWrite","remote","veWrite","relayWrite","relayLow","clearKey"])
+          for (let k of ["bms", "clearSecret", "clearWifi","bmsWrite","remote","veWrite","relayWrite","relayLow","clearKey","schedule"])
             a[k] = f.elements[k].checked;
+          a.offMinute=minutes("offMinute");
+          a.onMinute=minutes("onMinute");
+          if (a.offMinute===a.onMinute) return toast("Choose different off and restart times.");
+          if (a.schedule && (a.relayMode!==1 || !a.bms || (!demo && !a.ssid)))
+            return toast("Scheduling needs a maintained relay, BMS polling and Wi-Fi for NTP.");
+          if (a.limitCap && !a.bms) return toast("Enable BMS polling or lock current changes with a zero ceiling.");
           a.sunday = a.sunday === "true";
           if (!/^[A-Za-z0-9-][A-Za-z0-9.-]*$/.test(a.ntp) || a.ntp.includes(".."))
             return toast("Enter an NTP hostname or IPv4 address without a port or URL.");
@@ -1969,6 +2054,7 @@
         brx: 26,
         btx: 27,
         bms: true, bmsWrite:false, remote:false, veWrite:false,
+        schedule:false, offMinute:60, onMinute:240, restartSoc:25, limitCap:0,
         relayMode:0, relayPin:25, pulseMs:500, relayLow:false, relayWrite:false,
       };
       // An illustrative Thursday with prior energy. Only the current session
@@ -2022,7 +2108,7 @@
             88 * Math.pow(Math.max(0, Math.cos(index / 49)), 16),
           mode = scene === "fault" ? 2 : scene === "night" || !simulatedOn || (mock.bms && !(demoFets & 1)) ? 0 : 3,
           sun = mode === 3 ? (scene === "shade" ? 0.22 : 1) : 0,
-          input = pv * sun,
+          input = Math.min(pv*sun, demoLimit*13.42/.967),
           pvV =
             mode === 0
               ? (scene === "night" ? 0 : 42.5)
@@ -2068,7 +2154,7 @@
             user_kwh: 321.4,
             absorb_v: 14,
             float_v: 13.4,
-            limit_a: 30,
+            limit_a: demoLimit,
           },
           b: mock.bms
             ? {
@@ -2087,10 +2173,13 @@
               }
             : { ok: false },
           d: {
-            relay: {mode:mock.relayMode, ready:!!mock.relayMode, contact:demoRelay, pulse_ms:mock.pulseMs},
+            relay: {mode:mock.relayMode, ready:!!mock.relayMode, contact:demoRelay, pulse_ms:mock.pulseMs,
+              schedule:mock.schedule, off_minute:mock.offMinute, on_minute:mock.onMinute,
+              restart_pending:demoPending, restart_soc:mock.restartSoc,
+              schedule_state:demoPending?"quiet":demoBlocked?"restart_blocked":demoRelay?"armed":"manual_off"},
             name: mock.name,
             node: "sunrail-demo",
-            version: "0.5.0",
+            version: "0.6.0",
             slot: "app0",
             slot_bytes: 1310720,
             image_bytes: 894976,
@@ -2144,7 +2233,7 @@
                 clearWifi,
                 ...rest
               } = body;
-              clearTimeout(pulseTimer); demoRelay = false; outputMessage = "";
+              clearTimeout(pulseTimer); demoBlocked=demoPending=demoRelay=false; outputMessage = "";
               mock = rest;
               data = fixture(count());
               C = rest;
@@ -2252,7 +2341,7 @@
         $("#side").innerHTML =
           "<b>" +
           esc(d.node || "Sunrail") +
-          "</b><br>ESP32-WROOM · v0.5.0<br>" +
+          "</b><br>ESP32-WROOM · v0.6.0<br>" +
           dot(!offline && v.ok) +
           (demo
             ? "Simulation"

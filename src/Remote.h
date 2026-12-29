@@ -116,6 +116,7 @@ struct Remote {
       StaticJsonDocument<384> state;
       state["nonce"] = nonce;
       state["valid_ms"] = 15000 - (uptimeMs()-issued);
+      state["limit_cap_a"] = cfg.limitCap;
       state["ve_write"] = cfg.veWrite;
       state["bms_write"] = cfg.bmsWrite;
       state["relay_write"] = cfg.relayWrite;

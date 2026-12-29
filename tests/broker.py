@@ -47,7 +47,8 @@ async def main():
         await asyncio.wait_for(subscribed.wait(),5)
         for op in ("victron.read","bms.read","inverter.on","inverter.read","inverter.off","inverter.read",
                    "victron.disable","victron.enable","bms.charge_off","bms.charge_on",
-                   "bms.discharge_off","bms.discharge_on"):
+                   "bms.discharge_off","bms.discharge_on","victron.limit.15",
+                   "bms.charge_only","bms.supply_only","bms.both_on"):
             # Feed the previous ON packet to the real command verifier after OFF.
             if len(commands)==5:
                 client.publish("solar/command",commands[2])
@@ -62,13 +63,15 @@ async def main():
             if op.startswith(("victron.","bms.")) and not op.endswith(".read"):
                 assert [m["result"] for m in messages]==["accepted","verified"],messages
                 expected={"victron.disable":4,"victron.enable":1,
-                          "bms.charge_off":2,"bms.discharge_off":1}
+                          "bms.charge_off":2,"bms.discharge_off":1,"victron.limit.15":1,
+                          "bms.charge_only":1,"bms.supply_only":2}
+                if op=="victron.limit.15": assert out["data"]["limit_a"]==15
                 assert out["data"]["mode" if op.startswith("victron") else "fets"]==expected.get(op,3)
             assert out["op"]==op
             if op.startswith("inverter"):
                 assert out["data"]["contact"] == (len(commands) in (3,4))
             print(op,out["result"])
-        assert len(commands)==13
+        assert len(commands)==17
         print("Loopback broker and Python client passed. Replayed ON after OFF was ignored.")
     finally:
         for t in tasks: t.cancel()

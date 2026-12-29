@@ -15,12 +15,69 @@ struct Relay {
     if (drive) drive(false);
     active = false;
   }
+  // Only a timed release of an already closed contact creates a restart.
+  // Never reconstruct a pending restart from NVS, wall time or broker state.
+  bool resume = false, inside = false, clockOK = false;
+  int64_t highMinute = -1;
+  time_t lastUtc = 0;
+  const char *scheduleState = "waiting_clock";
+  void tick(const Config &cfg, const Acquisition &bus, time_t utc,
+            bool synced, bool blocked) {
+    if (!cfg.schedule || cfg.relayMode!=1 || !ready) return;
+    if (utc==lastUtc && synced && clockOK && !blocked) return;
+    struct tm local{};
+    clockOK = synced && utc>=1704067200 && localtime_r(&utc,&local);
+    if (!clockOK) {
+      resume = false;
+      lastUtc = 0;
+      scheduleState = "waiting_clock";
+      return;
+    }
+    int minute = local.tm_hour*60 + local.tm_min;
+    int year = local.tm_year+1900-1;
+    int64_t day = 365*year + year/4 - year/100 + year/400 + local.tm_yday;
+    int64_t key = day*1440 + minute;
+    // UTC remains monotonic over DST. Suppress the repeated local hour.
+    bool jump = lastUtc && (utc < lastUtc-2 || utc-lastUtc>90);
+    lastUtc = utc;
+    if ((jump || blocked) && resume) {
+      resume = false;
+      scheduleState = "restart_cancelled";
+    }
+    if (key<=highMinute) return;
+    highMinute = key;
+    const bool quiet = cfg.offMinute < cfg.onMinute ?
+        minute>=cfg.offMinute && minute<cfg.onMinute :
+        minute>=cfg.offMinute || minute<cfg.onMinute;
+    bool enter = quiet && !inside;
+    inside = quiet;
+    if (enter && active && !blocked) {
+      release();
+      resume = !jump;
+      scheduleState = resume ? "quiet" : "restart_cancelled";
+    } else if (!quiet && resume) {
+      resume = false;
+      if (blocked || bus.writing() || !cfg.bms || !bus.bmsOK() ||
+          bus.pack.series!=4 || bus.pack.protect || bus.pack.fets>3 ||
+          !(bus.pack.fets & 2) || bus.pack.soc<cfg.restartSoc || bus.pack.soc>100) {
+        scheduleState = "restart_blocked";
+        return;
+      }
+      drive(true);
+      active = true;
+      scheduleState = "armed";
+    } else if (!strcmp(scheduleState,"waiting_clock")) {
+      scheduleState = active ? "armed" : "manual_off";
+    }
+  }
   bool operate(const Config &cfg, const char *op) {
     if (!ready || !cfg.relayMode) return false;
     if (cfg.relayMode==1) {
       if (!strcmp(op,"inverter.on")) { drive(true); active=true; }
       else if (!strcmp(op,"inverter.off")) release();
       else return false;
+      resume = false;
+      scheduleState = active ? "armed" : "manual_off";
       return true;
     }
     if (strcmp(op,"inverter.pulse") || active ||
@@ -38,6 +95,13 @@ struct Relay {
     o["ready"] = ready;
     o["contact"] = active.load();
     o["pulse_ms"] = cfg.pulseMs;
+    o["schedule"] = cfg.schedule;
+    o["schedule_state"] = cfg.schedule ? scheduleState : "disabled";
+    o["restart_pending"] = resume;
+    o["off_minute"] = cfg.offMinute;
+    o["on_minute"] = cfg.onMinute;
+    o["restart_soc"] = cfg.restartSoc;
+    if (cfg.schedule) o["synced"] = clockOK;
     o["inverter_on"] = nullptr; // No remote status input.
   }
 };
@@ -49,17 +113,29 @@ inline Outcome dispatch(const char *op, const Config &cfg, Acquisition &bus,
   if (!strcmp(op,"victron.read") || !strcmp(op,"bms.read") ||
       !strcmp(op,"inverter.read")) return Outcome::Read;
   if (bus.writing()) return Outcome::Rejected;
-  if (!strcmp(op,"victron.enable") || !strcmp(op,"victron.disable")) {
+  if (!strncmp(op,"victron.limit.",14)) {
+    const char *p = op+14;
+    size_t n = strlen(p);
+    if ((!mqtt || cfg.veWrite) && cfg.bms && bus.veOK() && bus.chargeAllowed(true) &&
+        bus.pack.series==4 && bus.pack.fets<=3 && n>=1 && n<=2 && *p!='0' &&
+        strspn(p,"0123456789")==n && bus.control.startLimit(atoi(p),cfg.limitCap,uptimeMs()))
+      return Outcome::Accepted;
+  } else if (!strcmp(op,"victron.enable") || !strcmp(op,"victron.disable")) {
     const bool on = !strcmp(op,"victron.enable");
     if ((!mqtt || cfg.veWrite) && bus.veOK() &&
         (!on || bus.chargeAllowed(cfg.bms)) && bus.control.start(on,uptimeMs()))
       return Outcome::Accepted;
   } else if (!strncmp(op,"bms.",4)) {
+    if (!cfg.bms || !cfg.bmsWrite || !bus.bmsOK() || bus.pack.protect ||
+        bus.pack.series!=4) return Outcome::Rejected;
+    const char *profiles[] = {"bms.charge_only","bms.supply_only","bms.both_on"};
+    for (int i=0; i<3; ++i)
+      if (!strcmp(op,profiles[i]) && bus.fet.startProfile(i+1,uptimeMs()))
+        return Outcome::Accepted;
     const char *actions[] = {"bms.charge_on","bms.charge_off",
                              "bms.discharge_on","bms.discharge_off"};
     for (int i=0; i<4; ++i)
-      if (!strcmp(op,actions[i]) && cfg.bms && cfg.bmsWrite && bus.bmsOK() &&
-          !bus.pack.protect && bus.pack.series==4 &&
+      if (!strcmp(op,actions[i]) &&
           bus.fet.start(i<2 ? 1 : 2, !(i%2), uptimeMs()))
         return Outcome::Accepted;
   } else if ((!mqtt || cfg.relayWrite) && relay.operate(cfg,op))

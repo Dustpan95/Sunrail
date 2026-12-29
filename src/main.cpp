@@ -5,6 +5,7 @@
 #include "Remote.h"
 #include <driver/gpio.h>
 #include <esp_timer.h>
+#include <esp_sntp.h>
 #include <sys/time.h>
 #include <time.h>
 #include "Telemetry.h"
@@ -32,6 +33,7 @@ uint32_t openedAt = 0;
 DNSServer dns;
 Firmware ota;
 Relay relay;
+std::atomic<bool> synced{false};
 Remote remote;
 esp_timer_handle_t releaseTimer = nullptr;
 void setupRelay() {
@@ -167,7 +169,7 @@ void diag(JsonObject o) {
   o["maintenance"] = maintenance;
   o["ota_open"] = canUpload();
   o["pending"] = ota.pending;
-  o["version"] = "0.5.0";
+  o["version"] = "0.6.0";
   o["slot"] = esp_ota_get_running_partition()->label;
   auto next = esp_ota_get_next_update_partition(nullptr);
   if (next)
@@ -460,7 +462,7 @@ void setupWeb() {
         deserializeJson(d, http.arg("plain")) ||
         !next.read(d.as<JsonObject>())) {
       http.send(400, "text/plain",
-                "Check GPIOs, NTP host, efficiency, time zone, field lengths, topic and interval.");
+                "Check GPIOs, NTP host, limits, Wi-Fi and schedule. Scheduling needs a maintained relay and BMS.");
       return;
     }
     if (next.outputsChanged(cfg) && !(commandWindow() && setupClient())) {
@@ -533,8 +535,14 @@ void network() {
   if (ap)
     dns.processNextRequest();
   if (maintenance && !sunrail::openWindow(true, millis(), openedAt)) {
-    if (digitalRead(0))
-      restartGateway();
+    if (!digitalRead(0)) return;
+    // Preserve an explicitly armed schedule when the local console closes.
+    if (cfg.schedule && !rebootAt && !ota.pending && !ota.receiving && !ota.ready) {
+      maintenance = false;
+      gate.challenge = 0;
+      WiFi.setAutoReconnect(true);
+      WiFi.begin(cfg.ssid, cfg.wifiKey);
+    } else restartGateway();
     return;
   }
   const auto action = wifi.step(millis(), *cfg.ssid, WiFi.isConnected(), ap,
@@ -548,6 +556,7 @@ void network() {
     ap = false;
   }
   if (action.joined) {
+    sntp_set_time_sync_notification_cb([](struct timeval *) { synced = true; });
     configTzTime(zones[cfg.timeZone], cfg.ntp);
     Serial.printf("Dashboard http://%s or http://%s.local\n",
                   WiFi.localIP().toString().c_str(), node.c_str());
@@ -635,6 +644,8 @@ void loop() {
     lastMeter = millis();
     timeval tv{};
     gettimeofday(&tv, nullptr);
+    relay.tick(cfg, bus, tv.tv_sec, synced.load(),
+               maintenance || ota.pending || ota.receiving || ota.ready || rebootAt);
     bus.meterTick(uint64_t(tv.tv_sec) * 1000 + tv.tv_usec / 1000);
   }
   commandTick();

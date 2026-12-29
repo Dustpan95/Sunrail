@@ -147,6 +147,7 @@ const string setOn = ":8000200014A\n", setOff = ":80002000447\n";
 void simulate(Acquisition &bus, int &fets, bool &on) {
   Serial1=Serial2=FakePort{};
   bus.bCmd=bus.waiting=0;
+  int limit=300;
   for(int i=0; i<30 && bus.writing(); ++i) {
     clockMs+=100;
     Serial1.sent.clear(); Serial2.sent.clear();
@@ -165,6 +166,10 @@ void simulate(Acquisition &bus, int &fets, bool &on) {
     if (q==":70102004B\n") Serial2.input(on?ve::bulk:ve::idle);
     if (q==":7DAED0087\n") Serial2.input(ve::healthy);
     if (q==":707020045\n") Serial2.input(ve::softOff);
+    if (q==ve::packet(7,{14,32,0})) Serial2.input(ve::packet(7,{14,32,0,0}));
+    if (q==ve::packet(7,{240,237,0}))
+      Serial2.input(ve::packet(7,{240,237,0,limit&255,limit>>8}));
+    if (q==ve::packet(8,{240,237,0,150,0})) { limit=150; Serial2.input(q); }
     if (q==ve::setOn || q==ve::setOff) {on=q==ve::setOn; Serial2.input(q);}
   }
   assert(!bus.writing());
@@ -194,6 +199,7 @@ void mqttTest(bool bridge) {
     strcpy(in.data,msg.c_str());
     remote.run(session,msg.empty()?nullptr:&in,cfg,bus,relay,send);
   };
+  cfg.limitCap=20;
   cfg.veWrite=cfg.bmsWrite=bridge;
   run("");
   if (bridge) {
@@ -237,6 +243,26 @@ void mqttTest(bool bridge) {
   bus.lastBasic=clockMs; bus.pack.series=4;
   run(req("bms.charge_off")); assert(bus.fet.busy() && remote.pending);
   bus.tick(true,false); run(""); assert(results.back()=="rejected");
+  clockMs+=6000;
+  bus.lastBasic=clockMs; bus.pack.series=4; bus.pack.fets=3;
+  for(auto &s:bus.samples) { s.at=clockMs; s.flag=0; }
+  for(auto op:{"victron.limit.0","victron.limit.21","victron.limit.02","victron.limit.1.5",
+               "victron.limit.-1","victron.limit.","victron.limit.1x","bms.both_off"}) {
+    run(req(op)); assert(results.back()=="rejected");
+  }
+  int fets=3; bool on=true;
+  for(auto op:{"victron.limit.15","bms.charge_only","bms.supply_only","bms.both_on"}) {
+    clockMs+=5100;
+    bus.lastBasic=clockMs;
+    for(auto &s:bus.samples) { s.at=clockMs; s.flag=0; }
+    run(req(op)); assert(results.back()=="accepted");
+    simulate(bus,fets,on); run(""); assert(results.back()=="verified");
+    if(op[0]=='v') {
+      DynamicJsonDocument doc(4608); bus.live(doc.to<JsonObject>());
+      assert(doc["limit_a"]==15);
+      assert(!bus.control.startLimit(20,20,clockMs+6000));
+    } else assert(fets==(op[4]=='c'?1:op[4]=='s'?2:3));
+  }
   std::cout<<"Signed MQTT passed: snapshots, permissions, stale session, wrong key, expiry, duplicate and cancellation.\n";
 }
 int main(int argc,char **) {
