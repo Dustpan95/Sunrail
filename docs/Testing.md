@@ -1,6 +1,8 @@
-# Sunrail 0.7.0 regression report
+# Sunrail 0.7.1 regression report
 
-New host cases cover 20 heater source combinations, missing inputs, hysteresis, warm idle, high trip, disagreement, maximum runtime, low reserve, loss of discharge permission, timed Hand expiry, Boolean rules, metering, inverter load deferral and shedding, first-out, acknowledgment and Modbus framing. The extended configuration fixture used 2,355 of 3,800 allowed bytes. The old configuration fixture remains 1,706 bytes.
+The heater regression parses a simulated JBD 03 payload, checks all 65,536 protection words with discharge only and all 256 FET bytes with protection 0x0020, and exercises reserve, update, I/O fault, stale status, manual OFF, high trip, four source modes and recovery through the thermostat deadband. Chromium tests the simulator with the option disabled and enabled, isolated and combined faults, disconnected probes and recovery. The companion WebSocket test checks separate auxiliary and heater permissions.
+
+Host cases also cover 20 heater source combinations, missing inputs, hysteresis, warm idle, high trip, disagreement, maximum runtime, low reserve, loss of discharge permission, timed Hand expiry, Boolean rules, metering, inverter load deferral and shedding, first-out, acknowledgment and Modbus framing. The extended configuration fixture used 2,368 of 3,800 allowed bytes. The old configuration fixture remains 1,706 bytes.
 
 CI checks the ESP32 application and packaging, Chromium simulation, signed commands over loopback, the SQLite and forecast functions, a live local WebSocket and read-only OPC UA. Run `python tests/gateway.py --opc` after installing gateway/requirements.txt. The forecast tests use recorded-style fixtures without sending a location. See the [bench checklist](Automation.md#bench-checklist) for outstanding hardware work. No physical device was flashed or controlled.
 

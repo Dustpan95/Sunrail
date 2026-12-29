@@ -20,7 +20,7 @@ async def check():
     station.receive("bms/live", b'{"soc":60,"ok":true}', True)
     assert station.snapshot()["soc"] is None
     station.receive("bms/live", b'{"soc":56,"ok":true}')
-    station.receive("plant", b'{"heater":true,"aux1":{"on":false}}')
+    station.receive("plant", b'{"heater":true,"heater_permit":true,"charge_cold_only":true,"permit":false,"aux1":{"on":false}}')
     station.record(10)
     async with TestClient(TestServer(dashboard(station))) as client:
         assert "WebSocket" in await (await client.get("/")).text()
@@ -28,6 +28,7 @@ async def check():
         async with client.ws_connect("/ws") as ws:
             live=(await ws.receive_json())["live"]
             assert live["heater"] and live["aux1"] is False and live["soc"]==56
+            assert live["heater_permit"] and live["charge_cold_only"] and live["permit"] is False
     station.receive("availability", b"offline")
     assert station.snapshot()["soc"] is None
     station.receive("plant", b'{"ac_w":120}')

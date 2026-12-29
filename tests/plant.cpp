@@ -13,7 +13,81 @@ static void good(Relay &r,int b,int e,int sec=1){
   r.probe[0].at=clockMs;r.probe[0].value=e;
   r.sample(cfg,bus,false,contact,r.resume);
 }
+static void coldCharge(){
+  Config c;
+  auto &p=c.plant;
+  p.heater=1;p.shed=1;
+  auto &a=p.rule[0];a.first=1;a.level=60;a.onDelay=0;
+  Relay r;
+  Acquisition b;
+  // JBD 03 payload: 13 V, 75%, two NTCs at -1 C, discharge only.
+  uint8_t raw[27]={5,20};
+  raw[17]=32;raw[19]=75;raw[20]=2;raw[21]=4;raw[22]=2;
+  raw[23]=raw[25]=10;raw[24]=raw[26]=161;
+  assert(b.pack.parse(3,raw,sizeof raw) && b.pack.protect==32 && b.pack.temps[0]==-1);
+  auto scan=[&](int seconds=1,bool blocked=false){
+    clockMs+=seconds*1000ULL;
+    b.lastBasic=clockMs;
+    r.sample(c,b,blocked,false,false);
+  };
+  scan();scan(31);
+  assert(!p.heatCold && !r.heat && !r.heaterPermit && r.chargeColdOnly);
+  p.heatCold=1;
+  scan();scan(9);assert(!r.heat);
+  scan();assert(r.heat && r.heaterPermit && !r.permit && r.shedNow);
+  assert(r.aux[0].demand && !r.aux[0].on && !r.command("aux1.hand",p,false));
+  assert(!b.chargeAllowed(true) && !b.writing() && (r.alarms&8));
+  DynamicJsonDocument live(2048);
+  r.reportPlant(live.to<JsonObject>(),c,b);
+  assert(!live.overflowed() && live["heater_permit"]==true && live["charge_cold_only"]==true && live["permit"]==false);
+  b.pack.protect=0;b.pack.fets=3;b.pack.temps[0]=b.pack.temps[1]=6;
+  scan();assert(r.heat && !r.chargeColdOnly && r.permit && b.chargeAllowed(true));
+  b.pack.protect=32;b.pack.fets=2;
+  scan();assert(r.heat && !r.aux[0].on);
+  b.pack.protect|=128;scan();assert(!r.heat && !r.heaterPermit);
+  for(unsigned mask=0;mask<=0xffff;++mask){
+    b.pack.protect=mask;scan(0);
+    assert(r.chargeColdOnly==(mask==32) && r.heaterPermit==(mask==0 || mask==32));
+    assert(r.permit==(mask==0) && bool(r.alarms&8)==bool(mask));
+  }
+  b.pack.protect=32;
+  for(int f=0;f<256;++f){
+    b.pack.fets=f;scan();
+    assert(r.heaterPermit==(f==2) && !r.permit && !b.chargeAllowed(true));
+  }
+  b.pack.fets=2;
+  b.pack.temps[0]=b.pack.temps[1]=p.heatOff;
+  scan();scan(31);assert(!r.heat); // a latched warning cannot force demand
+  b.pack.temps[0]=b.pack.temps[1]=-1;
+  scan();assert(r.heat);
+  clockMs+=6000;r.sample(c,b,false,false,false);
+  assert(!r.chargeColdOnly && !r.heaterPermit && !r.heat);
+  b.pack.soc=p.reserve;scan();assert(!r.heaterPermit);
+  b.pack.soc=75;scan(1,true);assert(!r.heaterPermit);
+  r.ioFault=true;scan();assert(!r.heaterPermit);r.ioFault=false;
+  r.command("heater.off",p,false);scan();scan(31);assert(!r.heat);
+  r.command("heater.auto",p,false);scan();scan(10);assert(r.heat);
+  b.pack.temps[0]=b.pack.temps[1]=p.highTrip;
+  scan();assert(!r.heat && r.trip);
+  p.probes=1;
+  for(int mode=1;mode<=4;++mode){
+    p.heater=mode;
+    Relay q;
+    b.pack.temps[0]=b.pack.temps[1]=1;
+    for(int j=0;j<12;++j){
+      b.lastBasic=clockMs+=1000;
+      q.probe[0].at=clockMs;q.probe[0].value=2;
+      q.sample(c,b,false,false,false);
+    }
+    assert(q.heat);
+    b.lastBasic=clockMs+=3500;
+    q.sample(c,b,false,false,false);
+    assert(q.heat==(mode==1));
+  }
+  std::cout<<"Cold charge passed: JBD 03, 65536 protection masks, 256 FET states, isolated heating and recovery.\n";
+}
 int main(){
+  clockMs=1000;coldCharge();
   clockMs=0xffffffffULL-1000;
   auto &p=cfg.plant;
   p.probes=1;
@@ -107,6 +181,8 @@ int main(){
   assert(copy.read(conf.as<JsonObject>()) && copy.plant.same(p));
   assert(cfg.store() && copy.load(true) && copy.plant.same(p));
   auto invalid=[&](){Config x;return !x.read(conf.as<JsonObject>());};
+  conf["plant"]["heatCold"]=2;assert(invalid());
+  conf["plant"].remove("heatCold");assert(!invalid());
   conf["plant"]["heatOff"]=1;assert(invalid());
   conf["plant"]["heatOff"]=9;conf["plant"]["probes"]=0;assert(invalid());
   conf["plant"]["probes"]=1;conf["relayPin"]=32;assert(invalid());

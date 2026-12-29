@@ -10,6 +10,8 @@ The existing authenticated GET /api/live now includes `plant`. GET /api/config e
 
 MQTT publishes the plant object on `<base>/plant` on its normal interval and on event changes when queue space is available. Messages are snapshots with no retained commands. Inspect `alarm`, `unacked`, `first`, `seq`, `heat_state`, `heater`, `probe1_c`, `probe2_c`, `cold_c`, `hot_c`, `permit`, `aux1`, `aux2`, `inverter_on`, `ac_w`, `dc_w`, `eff_pct`, `idle_wh`, `saved_est_wh`, `to_full_h`, `to_reserve_h`, `capacity_pct`, `sag_mohm`, `equiv_cycles` and `discharged_ah`. Auxiliary mode numbers are Auto 0, Off 1 and timed Hand 2. `on` is commanded state, `demand` is the rule result.
 
+On the plant topic and in the live API, `charge_cold_only` means fresh four-cell status with the exact protection word 0x0020. `permit` remains the common auxiliary permissive. `heater_permit` covers the heater supply interlocks, including the [optional charge-cold exception](Automation.md#cold-charge-recovery). Sensor validity, thermostat settings, trips, timers and OFF mode still govern `heat_state` and the actual command `heater`. The companion exports all three permissives/status flags as read-only tags.
+
 ## Modbus TCP
 
 Disabled by default. Use a protected control VLAN. Port 502, unit 1, one TCP peer, three-second idle timeout. FC03 and FC04 share the same zero-based word map. Signed measurements are two's complement, 0x8000 means unavailable. Masks are unsigned. With a separate explicit permission, FC06 writing exactly 1 to address 100 acknowledges alarms. No raw register can energize outputs. This listener has no encryption or authentication. Do not expose it publicly.

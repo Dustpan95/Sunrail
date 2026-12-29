@@ -4,11 +4,13 @@
 
 An ESP32 gateway for Victron SmartSolar VE.Direct HEX and JBD / Overkill Solar battery telemetry. One board reads two UARTs, serves its own dashboard and publishes directly to MQTT over Wi-Fi.
 
-**v0.7.0 · bench candidate** — Compiled for ESP32-WROOM. Tested with simulated protocol frames and browser fixtures. Hardware validation is still required. This is a standalone replacement for an existing sketch. Verify pin assignments and MQTT consumers before upgrading.
+**v0.7.1 · bench candidate** — Compiled for ESP32-WROOM. Tested with simulated protocol frames and browser fixtures. Hardware validation is still required. This is a standalone replacement for an existing sketch. Verify pin assignments and MQTT consumers before upgrading.
 
 ![Sunrail dashboard showing simulated PV, charger and battery readings](docs/dashboard.jpg)
 
-**New in 0.7.0** · [Local automation and hardware guide](docs/Automation.md) · [Modbus, TLS, OPC UA and WebSocket dashboard](docs/Integrations.md)
+**New in 0.7.1** · [Local automation and hardware guide](docs/Automation.md) · [Modbus, TLS, OPC UA and WebSocket dashboard](docs/Integrations.md)
+
+**Cold-charge recovery** is opt-in under Settings → Battery heater. With charge OFF and discharge ON, the thermostat can heat through a JBD charge-only cold lockout. Try **Charge too cold** and **Both too cold** in the simulator. See the [interlocks](docs/Automation.md#cold-charge-recovery) before enabling it.
 
 Try the [simulator](https://dustpan95.github.io/Sunrail/) in Settings. Choose **BMS OR external**, select **GPIO18**, apply to demo and disconnect the simulated probe. The heater inhibits. Try AND with one cold and one warm group. All physical accessories default off. Configure the two rule outputs, reserve, meter inputs, alarm delays and logging from the same form.
 
@@ -24,7 +26,7 @@ Also available through the maintenance dashboard and signed MQTT are a commissio
 
 ## Get the tested build
 
-Open a successful [Firmware run on main](https://github.com/Dustpan95/Sunrail/actions/workflows/build.yml?query=branch%3Amain) and download **Sunrail-0.7.0** from Artifacts while available. Sign in to GitHub to download. The bundle includes source, checksums, setup notes and both firmware formats. GitHub's source-only ZIP omits the binaries.
+Open a successful [Firmware run on main](https://github.com/Dustpan95/Sunrail/actions/workflows/build.yml?query=branch%3Amain) and download **Sunrail-0.7.1** from Artifacts while available. Sign in to GitHub to download. The bundle includes source, checksums, setup notes and both firmware formats. GitHub's source-only ZIP omits the binaries.
 
 - **Existing compatible Sunrail installation** — use `firmware/Sunrail-WROOM.sru` in the [maintenance portal](docs/Updates.md). Keep your saved settings.
 - **Blank spare board** — read [FLASHING.txt](docs/FLASHING.txt) first. The merged USB image overwrites the settings area.

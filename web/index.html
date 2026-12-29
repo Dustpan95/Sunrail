@@ -1227,6 +1227,9 @@
               : faults.join(", ") || (b.protect ? hex(b.protect) : "None"),
           ) +
           line(
+            "Protection mask", b.ok ? (b.protect ? hex(b.protect) : "0x0000") : "—",
+          ) +
+          line(
             "Balance mask",
             b.balance ? hex(b.balance) : b.ok ? "Idle" : "—",
           ) +
@@ -1454,11 +1457,11 @@
         return alarmNames.filter((_,i)=>mask & (1<<i)).join(" · ") || "None";
       }
       const blankRule=()=>({first:0,level:0,second:0,other:0,either:0,band:1,onDelay:10,offDelay:2,minRun:10,minRest:30});
-      const plantDefaults=()=>({heater:0,probes:0,ntcs:2,heatOn:4,heatOff:9,highTrip:18,deltaTrip:10,heatMinutes:30,
+      const plantDefaults=()=>({heater:0,heatCold:0,probes:0,ntcs:2,heatOn:4,heatOff:9,highTrip:18,deltaTrip:10,heatMinutes:30,
         reserve:25,shed:0,shedDelay:30,feedback:0,idleW:10,loadGuard:0,loadW:20,quietSec:600,meters:0,acScale:2500,
         dcScale:3000,ratedAh:0,lowAlarm:20,spreadAlarm:80,alarmDelay:10,alarmBand:3,handSec:60,rtc:0,oled:0,
         fram:0,tls:0,modbus:0,ackRegister:0,auxRemote:0,a:blankRule(),b:blankRule()});
-      let lastMask=0,simCold=2,simExternal=6,simDisconnected=false,simTrip=false,simHeatOff=false,simModes=[0,0],simUnacked=0;
+      let lastMask=0,simProtection=0,simCold=2,simExternal=6,simDisconnected=false,simTrip=false,simHeatOff=false,simModes=[0,0],simUnacked=0;
       function previewPlant(frame) {
         const p=mock.plant, b=frame.b, v=frame.v;
         const t=simDisconnected?null:simExternal, xs=[];
@@ -1468,9 +1471,11 @@
         const missing=xs.includes(null), valid=xs.length && !missing;
         const cold=valid?Math.min(...xs):null, hot=valid?Math.max(...xs):null;
         if(valid && ((data?.plant?.heater && hot>=p.highTrip) || hot-cold>=p.deltaTrip))simTrip=true;
-        const permit=b.ok && (b.fets&2) && b.soc>p.reserve && !b.protect;
+        const ready=!!(b.ok && b.series===4 && b.v>0 && b.fets<=3 && (b.fets&2) && b.soc>p.reserve && b.soc<=100);
+        const permit=ready && !b.protect, charge_cold_only=b.ok && b.protect===0x20;
+        const heater_permit=permit || !!(ready && p.heatCold && charge_cold_only && b.fets===2);
         const demand=valid && (p.heater===4?hot:cold)<=p.heatOn;
-        const state=!p.heater?"disabled":simTrip?"trip":missing?"sensor":!permit?"interlock":simHeatOff?"off":hot>=p.highTrip?"warm":demand?"heating":"satisfied";
+        const state=!p.heater?"disabled":simTrip?"trip":missing?"sensor":!heater_permit?"interlock":simHeatOff?"off":hot>=p.highTrip?"warm":demand?"heating":"satisfied";
         const ac=p.meters?load*.9:null;
         const inputs=[b.soc,b.ok && v.ok?b.v*b.a:null,t,b.v,ac];
         const test=(k,n)=>!k?true:inputs[(k-1)>>1]==null?null:k%2?inputs[(k-1)>>1]>=n:inputs[(k-1)>>1]<=n;
@@ -1479,11 +1484,11 @@
           const demand=!!r.first && a!=null && z!=null && (!r.second?a:r.either?a||z:a&&z);
           return {demand,mode,on:!!(r.first && permit && a!=null && z!=null && mode!==1 && (mode===2 || demand))};
         };
-        const alarm=(b.ok?0:4)|(missing?16:0)|(simTrip?32:0)|(v.ok?0:512)|(b.soc<=p.lowAlarm?1:0);
+        const alarm=(b.ok?0:4)|(b.ok && b.protect?8:0)|(missing?16:0)|(simTrip?32:0)|(v.ok?0:512)|(b.soc<=p.lowAlarm?1:0);
         simUnacked|=alarm & ~lastMask;lastMask=alarm;
         return {heater:state==="heating",heat_state:state,cold_c:cold,hot_c:hot,
           probe1_c:p.probes?t:null,probe2_c:p.probes===2?t:null,aux1:aux(p.a,0),aux2:aux(p.b,1),
-          trip:simTrip,permit,alarm,unacked:simUnacked,first:alarm&-alarm,ac_w:ac,dc_w:p.meters?load:null,
+          trip:simTrip,permit,heater_permit,charge_cold_only,alarm,unacked:simUnacked,first:alarm&-alarm,ac_w:ac,dc_w:p.meters?load:null,
           eff_pct:p.meters && load?90:null,inverter_on:p.feedback?demoRelay:null,
           idle_wh:p.feedback && p.meters?48:null,saved_est_wh:p.feedback?28.8:null,
           to_full_h:b.ok && b.a>.25?(b.capacity_ah-b.remaining_ah)/b.a:null,
@@ -1499,7 +1504,10 @@
         const channel=(a)=>["Auto","Off","Hand"][a.mode]+" · "+(a.on?"ON":"OFF")+" · "+(a.demand?"rule true":"rule false");
         return '<div class="row"><h2>Automation</h2>'+tag(x.alarm?"Alarm":"Monitoring",!!x.alarm)+'</div>'+
           (x.alarm || x.unacked?'<p class="notice warn">Active · '+alarmList(x.alarm)+'<br>First out · '+alarmList(x.first)+'<br>Unacknowledged · '+alarmList(x.unacked)+'</p>':"")+
-          '<div class="inputs"><div>'+row("Battery heater",x.heat_state)+row("Selected range",f(x.cold_c,"°C")+" / "+f(x.hot_c,"°C"))+
+          '<div class="inputs"><div>'+row("Battery heater",x.heat_state)+
+          row("Heater supply",x.heater_permit?"Permitted":"Blocked")+
+          (x.charge_cold_only?row("JBD · 0x0020","Charge too cold · "+(x.heater_permit?"supply permitted":"heat inhibited")):"")+
+          row("Selected range",f(x.cold_c,"°C")+" / "+f(x.hot_c,"°C"))+
           row("External 1 / 2",f(x.probe1_c,"°C")+" / "+f(x.probe2_c,"°C"))+row("Aux 1",channel(x.aux1))+row("Aux 2",channel(x.aux2))+
           row("Inverter feedback",x.inverter_on==null?"Unknown":x.inverter_on?"Running":"Off")+'</div><div>'+
           row("Time to reserve",f(x.to_reserve_h,"h"))+row("Time to full",f(x.to_full_h,"h"))+
@@ -1532,8 +1540,9 @@
             f("second","Second comparison",conditions)+f("other","Second threshold",[-10000,10000])+f("band","Deadband · each input’s units",[0,500])+
             f("onDelay","ON delay · s",[0,3600])+f("offDelay","OFF delay · s",[0,3600])+f("minRun","Minimum ON · s",[0,3600])+f("minRest","Minimum OFF · s",[0,3600]));
         }
-        return group("Battery heater · GPIO32","Fit a separate thermostat, thermal fuse and suitable power driver. Use probes attached to the cells. Missing selected sensors block heat. Both groups must be valid even in OR mode. Temperatures here are always °C.",
+        return group("Battery heater · GPIO32","Fit a separate thermostat, thermal fuse and suitable power driver. Use probes attached to the cells. Missing selected sensors block heat. Both groups must be valid even in OR mode. Temperatures here are always °C. Cold-charge recovery requires charge OFF, discharge ON and no other protection flags. The thermostat still controls demand.",
           field("heater","Temperature demand",["Disabled","BMS only","External only","BMS OR external","BMS AND external"])+
+          field("heatCold","Allow heat during JBD charge under-temperature only (0x0020)")+
           field("probes","DS18B20 inputs",["None","GPIO18","GPIO18 and GPIO19"])+field("ntcs","Use first N BMS probes",[1,16])+
           field("heatOn","Start at or below · °C",[-25,18])+field("heatOff","Stop at or above · °C",[-24,20])+field("highTrip","High trip · °C",[1,30])+
           field("deltaTrip","Spread trip · °C",[1,25])+field("heatMinutes","Maximum heating · min",[1,120]),true)+
@@ -1576,7 +1585,11 @@
       }
       function toolsUI(){
         return '<div class="box mt"><div id="plantStatus"></div><div id="plantActions" class="actions"></div>'+
-          (demo?'<p>Simulated demand preview. Timers and hysteresis are skipped. Outputs stay in this tab.</p><div class="inputs"><label>BMS group · °C<input id="simCold" type="number" min="-40" max="80" value="'+simCold+'"></label><label>External group · °C<input id="simExt" type="number" min="-40" max="80" value="'+simExternal+'"></label><label class="flex"><input id="simLost" type="checkbox" '+(simDisconnected?"checked":"")+'>Disconnect external probes</label></div>':'')+
+          (demo?'<p>Simulated demand preview. Timers and hysteresis are skipped. Outputs stay in this tab.</p><div class="inputs"><label>BMS group · °C<input id="simCold" type="number" min="-40" max="80" value="'+simCold+'"></label><label>External group · °C<input id="simExt" type="number" min="-40" max="80" value="'+simExternal+'"></label><label class="flex"><input id="simLost" type="checkbox" '+(simDisconnected?"checked":"")+'>Disconnect external probes</label>'+
+            '<label>JBD protection<select id="simProtection">'+
+            [[0,"None"],[32,"Charge too cold · 0x0020"],[128,"Discharge too cold · 0x0080"],[160,"Both too cold · 0x00A0"],[40,"Charge cold + pack undervoltage · 0x0028"]]
+              .map(([mask,label])=>'<option value="'+mask+'"'+(simProtection===mask?' selected':'')+'>'+label+'</option>').join("")+
+            '</select></label></div>':'')+
           '<div class="actions"><button id="events">Event log</button><button id="journal">FRAM readings</button></div><pre style="white-space:pre-wrap;overflow-wrap:anywhere" id="eventList"></pre></div>'+
           '<details class="box mt"><summary>Configuration backup & restore</summary><p>Exports saved settings, including network names. Passwords, command keys and trust certificates are excluded. Import fills the form for review only.</p>'+
           '<div class="actions"><button id="backup">Export settings</button><label>Review backup<input type="file" id="restore" accept=".json"></label></div><p id="review"></p>'+
@@ -1585,6 +1598,7 @@
       function bindTools(){
         const redraw=()=>{data=fixture(count());update();};
         if(demo){
+          $("#simProtection").onchange=e=>{simProtection=+e.target.value;redraw();};
           $("#simCold").onchange=e=>{simCold=+e.target.value;redraw();};
           $("#simExt").onchange=e=>{simExternal=+e.target.value;redraw();};
           $("#simLost").onchange=e=>{simDisconnected=e.target.checked;redraw();};
@@ -2353,13 +2367,15 @@
           month:bucket(23800,25100,17100,1324800)};
       }
       function fixture(index) {
+        const protect=mock.bms?simProtection:0;
+        const fets=demoFets & (protect&0x20?2:3) & (protect&0x88?1:3);
         let pv =
             245 +
             23 * Math.sin(index / 31) +
             10 * Math.sin(index / 7) +
             4 * Math.sin(index / 2) -
             88 * Math.pow(Math.max(0, Math.cos(index / 49)), 16),
-          mode = scene === "fault" ? 2 : scene === "night" || !simulatedOn || (mock.bms && !(demoFets & 1)) ? 0 : 3,
+          mode = scene === "fault" ? 2 : scene === "night" || !simulatedOn || (mock.bms && !(fets & 1)) ? 0 : 3,
           sun = mode === 3 ? (scene === "shade" ? 0.22 : 1) : 0,
           input = Math.min(pv*sun, demoLimit*13.42/.967),
           pvV =
@@ -2372,14 +2388,14 @@
                   : 35.68,
           w = input * 0.967,
           a = w / 13.42,
-          net = a - ((demoFets & 2) ? load / 13.36 : 0),
+          net = a - ((fets & 2) ? load / 13.36 : 0),
           veLost = scene === "veLost",
           bmsLost = scene === "bmsLost";
         const frame = {
           control: {
             busy: false,
             status: simulatedResult,
-            battery_ok: !mock.bms || (!bmsLost && !!(demoFets & 1)),
+            battery_ok: !mock.bms || (!bmsLost && !protect && !!(fets & 1)),
             bms_write: mock.bmsWrite,
             bms_status: mock.bmsWrite ? "Simulated FET states." : "Enable BMS switching under Command permissions.",
           },
@@ -2397,7 +2413,7 @@
             tracker: mode === 3 ? 2 : 0,
             temp_c: mode === 2 ? 89 : mode === 0 ? 18.5 : 37.9,
             off_mask: (scene === "night" ? 1 : 0) | (simulatedOn ? 0 : 4) | (mode === 2 ? 16 : 0),
-            load_w: mock.bms ? ((demoFets & 2) ? load : 0) : null,
+            load_w: mock.bms ? ((fets & 2) ? load : 0) : null,
             eff_pct: input > 10 ? 96.7 : null,
             today_kwh: 1.34,
             peak_w: 294,
@@ -2418,9 +2434,9 @@
                 remaining_ah: 112.32,
                 capacity_ah: 144,
                 cycles: 178,
-                protect: 0,
+                protect,
                 balance: 0,
-                series: 4, fets: demoFets, model: "JBD-SP04S020",
+                series: 4, fets, model: "JBD-SP04S020",
                 temps_c: [23.2, 24.6],
                 cells_mv: [3339, 3342, 3338, 3341],
               }
@@ -2432,7 +2448,7 @@
               schedule_state:demoPending?"quiet":demoBlocked?"restart_blocked":demoRelay?"armed":"manual_off"},
             name: mock.name,
             node: "sunrail-demo",
-            version: "0.7.0",
+            version: "0.7.1",
             slot: "app0",
             slot_bytes: 1310720,
             image_bytes: 894976,
@@ -2596,7 +2612,7 @@
         $("#side").innerHTML =
           "<b>" +
           esc(d.node || "Sunrail") +
-          "</b><br>ESP32-WROOM · v0.7.0<br>" +
+          "</b><br>ESP32-WROOM · v0.7.1<br>" +
           dot(!offline && v.ok) +
           (demo
             ? "Simulation"

@@ -1,6 +1,6 @@
 # Charger, BMS and inverter control
 
-Sunrail 0.7.0 keeps writes off during ordinary monitoring. Operators can use the physically opened maintenance AP or explicitly enable [signed MQTT requests](MQTT-Control.md). Allowed writes cover the Victron software switch and maximum charge current, JBD charge and discharge FETs, and a separate inverter relay. Protection thresholds, chemistry, calibration and factory-mode programming remain outside this interface.
+Sunrail 0.7.1 keeps writes off during ordinary monitoring. Operators can use the physically opened maintenance AP or explicitly enable [signed MQTT requests](MQTT-Control.md). Allowed writes cover the Victron software switch and maximum charge current, JBD charge and discharge FETs, and a separate inverter relay. Protection thresholds, chemistry, calibration and factory-mode programming remain outside this interface.
 
 **Bench candidate.** Test with an isolated interface on a supervised spare system. Keep independent protection, a way to check and restore the charger locally, and sufficient battery reserve. Disabling charging can deplete a battery supplying an inverter. The software switch does not isolate PV or battery terminals. Ending the maintenance window does not undo a command.
 

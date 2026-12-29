@@ -1,6 +1,6 @@
 # Local automation and commissioning
 
-Sunrail 0.7.0 targets classic ESP32-WROOM-32 with the standard 4 MiB partition layout. All new hardware, control permissions and network listeners start disabled. Existing configuration and energy records are retained. Open the **maintenance AP** by holding BOOT for three seconds after startup, release it, join the AP, then sign in at http://192.168.4.1/. Use Settings to configure hardware and save. This restarts the gateway. Power the gateway independently from a protected, appropriately fused supply.
+Sunrail 0.7.1 targets classic ESP32-WROOM-32 with the standard 4 MiB partition layout. All new hardware, control permissions and network listeners start disabled. Existing configuration and energy records are retained. Open the **maintenance AP** by holding BOOT for three seconds after startup, release it, join the AP, then sign in at http://192.168.4.1/. Use Settings to configure hardware and save. This restarts the gateway. Power the gateway independently from a protected, appropriately fused supply.
 
 **Automatic outputs can energize after boot.** Start with loads disconnected. A relay status bit reports software demand. A stuck output or welded contact requires independent protection. No commissioning on actual equipment has been performed for this build.
 
@@ -38,9 +38,24 @@ Every selected probe must be valid, including both groups in OR mode. A missing 
 
 The default hottest-probe limit is 18 °C. A warm idle pack inhibits heat. Reaching the limit during heating, a selected spread of at least 10 °C or 30 minutes of continuous operation latches a trip. After inspection and correction, reset from the local maintenance page. Acknowledging the alarm alone leaves the trip set. Trips and operator overrides are in RAM and do not survive reset. Invalid or stale data inhibit output. A stable permissive for ten seconds and a 30-second minimum off interval precede startup. The defaults are commissioning examples, not battery ratings.
 
+### Cold-charge recovery
+
+In the maintenance AP, open **Settings → Battery heater · GPIO32**, select a temperature source and check **Allow heat during JBD charge under-temperature only (0x0020)**. Save and restart. This permission (`plant.heatCold`) defaults to **off**, including upgrades. Confirm your particular firmware uses the [JBD V4 status register 03 mapping](https://emotion-e.com/mediafiles/Datenblatt/JBD%20BMS/RS485%20Datenprotokoll.pdf) and verify the Battery page against a known status before enabling it.
+
+| Fresh JBD protection word | Charge / discharge FETs | Heater supply permission |
+|---|---|---|
+| 0x0000 | Either / ON | Normal |
+| 0x0020, charge too cold only | OFF / ON | Only with the option checked |
+| 0x0020 | Any other state | Blocked |
+| 0x0080, 0x00A0 or any other nonzero word | Any | Blocked |
+
+All other interlocks still apply. Temperature demand starts heat. A latched charge warning alone cannot force the output. Check the heater stop point against the actual BMS charge release temperature and probe placement. If heating stops below that temperature, the BMS may stay locked out. When charge protection clears, the normal thermostat can finish the cycle. Sunrail never clears the fault, changes FETs or sends a charger command as part of recovery.
+
+The protection alarm remains active. Aux outputs, inverter shedding, scheduled restart and charger commands keep their original guards. Supply the heater from a fused, BMS-protected discharge circuit with an independent thermal cutoff. Bench-test with an indicator in place of the heater before connecting a load.
+
 ## Output priorities and inverter
 
-1. The three automation outputs release for a blocked update, reboot, stalled loop, battery protection, invalid four-cell status, disabled discharge or SOC at/below reserve. An independent ESP timer requests release after a loop stall over 2.2 s and inhibits further operation until reboot. This software guard is not a safety-rated cutoff.
+1. The three automation outputs release for a blocked update, reboot, stalled loop, battery protection (subject to the heater-only exception above), invalid four-cell status, disabled discharge or SOC at/below reserve. An independent ESP timer requests release after a loop stall over 2.2 s and inhibits further operation until reboot. This software guard is not a safety-rated cutoff.
 2. Heater OFF overrides automatic demand. There is no force-heat command. Aux Off overrides Hand and Auto. Timed Hand can bypass the comparison result only. Valid sensors, the output permissive, on delay and minimum rest still apply. At expiry the channel returns to Auto and releases immediately if the rule is false. Modes revert to Auto at boot.
 3. Each auxiliary has up to two comparisons, AND/OR, hysteresis, on/off delays and minimum run/rest times. The deadband applies separately in each comparison's units. An invalid required source inhibits even an OR rule. The optional diversion rule can use SOC ≥ 95% AND net charge ≥ 150 W. Allow for the load's own draw when selecting deadband and minimum run time. Net battery charging watts are a proxy for surplus, not an estimate of curtailed PV.
 4. Optional inverter shedding releases a maintained relay after the configured low-SOC delay or immediately on unsafe or missing battery status. It cancels an outstanding restart. Manually restart after recovery. The [daily timer](Control.md#daily-inverter-schedule) can also defer shutdown until measured AC watts stay below the threshold for the quiet interval. Missing meters defer shutdown. If the window expires, the shutdown is skipped. Optional feedback checks actual run status before each scheduled transition. A mismatch lasting five seconds raises an alarm. A single input cannot distinguish a disconnected wire from OFF.

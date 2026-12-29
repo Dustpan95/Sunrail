@@ -209,9 +209,22 @@ with sync_playwright() as pw:
     p.select_option("#p_probes","1")
     p.click("[type=submit]")
     assert p.evaluate("data.plant.heater && mock.plant.heater===3")
+    p.select_option("#simProtection","32")
+    assert p.evaluate("data.plant.charge_cold_only && !data.plant.heater_permit && !data.plant.heater")
+    p.check("#p_heatCold")
+    p.click("[type=submit]")
+    assert p.evaluate("mock.plant.heatCold===1 && data.plant.heater_permit && data.plant.heater && !data.plant.permit")
+    assert p.evaluate("data.b.protect===32 && data.b.fets===2 && !data.control.battery_ok && !data.v.out_a && (data.plant.alarm&8)")
+    assert "0x0020" in p.inner_text("#plantStatus")
+    for mask in ("128","160","40"):
+        p.select_option("#simProtection",mask)
+        assert p.evaluate("!data.plant.charge_cold_only && !data.plant.heater_permit && !data.plant.heater")
+    p.select_option("#simProtection","32")
     p.check("#simLost")
     assert p.evaluate("!data.plant.heater && data.plant.heat_state==='sensor'")
     p.uncheck("#simLost")
+    p.select_option("#simProtection","0")
+    assert p.evaluate("data.b.fets===3 && data.plant.permit && !data.plant.charge_cold_only && data.plant.heater")
     p.fill("#simExt","25")
     p.locator("#simExt").press("Tab")
     assert p.evaluate("data.plant.trip && !data.plant.heater")
@@ -220,7 +233,7 @@ with sync_playwright() as pw:
         p.click("#backup")
     saved_json=backup.value.path()
     backup_config=json.loads(saved_json.read_text())
-    assert backup_config["config"]["plant"]["heater"]==3
+    assert backup_config["config"]["plant"]["heater"]==3 and backup_config["config"]["plant"]["heatCold"]==1
     assert not set(backup_config["config"]) & {"admin","wifiKey","commandKey","apKey","secret"}
     p.select_option("#p_heater","0")
     p.click("[type=submit]")

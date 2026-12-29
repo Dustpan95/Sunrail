@@ -65,6 +65,7 @@ struct Plant {
   uint16_t alarms=0, unacked=0, first=0;
   int cellDelta=-1;
   bool heat=false, trip=false, heatOff=false, bCold=false, eCold=false;
+  bool chargeColdOnly=false, heaterPermit=false;
   bool confirmed=false, sensed=false, permit=false, shedNow=false, unloaded=false;
   bool ioFault=false, rtcOK=false, framOK=false, displayOK=false;
   float ac=NAN, dc=NAN, external=NAN, coldest=NAN, hottest=NAN;
@@ -154,8 +155,8 @@ struct Plant {
     bCold=validB && (bCold ? bmin<p.heatOff : bmin<=p.heatOn);
     eCold=validE && (eCold ? emin<p.heatOff : emin<=p.heatOn);
     bool want=p.heater==1?bCold:p.heater==2?eCold:p.heater==3?(bCold||eCold):(bCold&&eCold);
-    bool ready=heatReady.held(valid && permit && !trip && !heatOff,now,10);
-    heatReason=!p.heater?"disabled":trip?"trip":!valid?"sensor":!permit?"interlock":
+    bool ready=heatReady.held(valid && heaterPermit && !trip && !heatOff,now,10);
+    heatReason=!p.heater?"disabled":trip?"trip":!valid?"sensor":!heaterPermit?"interlock":
       heatOff?"off":hot?"warm":!want?"satisfied":!ready || (!heat && now-heatChanged<30000)?"waiting":"heating";
     bool next=!strcmp(heatReason,"heating");
     if(next!=heat){heat=next;heatChanged=now;log("heater",heat);}
@@ -165,8 +166,14 @@ struct Plant {
     const auto &p=cfg.plant;
     const auto &b=bus.pack;
     bool fresh=cfg.bms && bus.bmsOK() && b.series==4 && b.v>0 && b.soc<=100;
-    bool safe=fresh && b.fets<=3 && (b.fets&2) && !b.protect;
-    permit=safe && b.soc>p.reserve && !blocked && !ioFault && !bus.fet.busy();
+    const bool discharge=fresh && b.fets<=3 && (b.fets&2);
+    const bool safe=discharge && !b.protect;
+    const bool ready=discharge && b.soc>p.reserve && !blocked && !ioFault && !bus.fet.busy();
+    permit=ready && !b.protect;
+    // JBD 03, protection bit 5. Match the entire word, including reserved
+    // bits. Only the heater may run, and only with charge OFF, discharge ON.
+    chargeColdOnly=fresh && b.protect==0x0020;
+    heaterPermit=permit || (ready && p.heatCold && chargeColdOnly && b.fets==2);
     double hours=last && now-last<=2500 ? (now-last)/3600000.0 : 0;
     last=now;
     bool measured=std::isfinite(ac) && std::isfinite(dc);
@@ -228,6 +235,7 @@ struct Plant {
     const auto &p=cfg.plant;
     o["heater"]=heat;o["heat_state"]=heatReason;o["trip"]=trip;
     o["alarm"]=alarms;o["unacked"]=unacked;o["first"]=first;o["seq"]=sequence;
+    o["charge_cold_only"]=chargeColdOnly;o["heater_permit"]=heaterPermit;
     o["permit"]=permit;o["unloaded"]=unloaded;
     o["rtc"]=rtcOK;o["fram"]=framOK;o["oled"]=displayOK;
     for(int i=0;i<2;++i){

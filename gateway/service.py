@@ -15,7 +15,7 @@ FIELDS = {
     "victron/live": "pv_w pv_v out_a limit_a stage error",
     "bms/live": "soc v a remaining_ah capacity_ah cycles protect fets",
     "energy": "dc_load_w solar_direct_w ac_est_w",
-    "plant": "heater probe1_c probe2_c cold_c hot_c alarm unacked first inverter_on ac_w dc_w eff_pct "
+    "plant": "heater heater_permit charge_cold_only permit probe1_c probe2_c cold_c hot_c alarm unacked first inverter_on ac_w dc_w eff_pct "
              "to_full_h to_reserve_h capacity_pct equiv_cycles discharged_ah idle_wh saved_est_wh sag_mohm",
 }
 
