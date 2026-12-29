@@ -96,9 +96,10 @@ struct Remote {
     if (in) {
       if (!authenticate(*in,cfg)) ++refused;
       else {
-        if(!strncmp(op,"victron.",8) || !strncmp(op,"bms.",4))relay.log(
-          !strncmp(op,"victron.",8)?"mqtt victron":"mqtt bms");
-        switch (dispatch(op,cfg,bus,relay,true)) {
+        Outcome result=dispatch(op,cfg,bus,relay,true);
+        if(result==Outcome::Accepted || result==Outcome::Output)relay.recordCommand(op,true);
+        if(result==Outcome::Rejected)relay.log("mqtt rejected");
+        switch (result) {
         case Outcome::Read:
           answer("snapshot","Check quality and data age.",cfg,bus,relay,send);
           break;

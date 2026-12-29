@@ -32,6 +32,7 @@ int main(){
   }
   Relay r;
   p.heater=3;
+  good(r,25,25);assert(!r.trip && !r.heat);
   for(int i=0;i<12;++i)good(r,2,8);
   good(r,6,8);assert(r.heat);
   good(r,9,9);assert(!r.heat);
@@ -68,7 +69,9 @@ int main(){
   assert(r.command("aux1.hand",p,false));
   for(int i=0;i<4;++i)good(r,5,5);
   assert(r.aux[0].on);
-  good(r,5,5);good(r,5,5);assert(!r.aux[0].on);
+  a.minRun=300;a.offDelay=30;
+  good(r,5,5);assert(!r.aux[0].on && !r.aux[0].mode);
+  a.minRun=0;a.offDelay=1;
   cfg.relayMode=1;cfg.schedule=true;p.feedback=p.meters=p.loadGuard=1;
   p.quietSec=5;p.shed=1;p.shedDelay=2;
   r.drive=[](bool on){contact=on;};r.ready=true;

@@ -96,7 +96,6 @@ struct Relay : Plant {
       else if (!strcmp(op,"inverter.off")) release();
       else return false;
       resume = deferred = false;
-      log("manual inverter",active.load());
       scheduleState = active ? "armed" : "manual_off";
       return true;
     }
@@ -134,6 +133,9 @@ inline Outcome dispatch(const char *op, const Config &cfg, Acquisition &bus,
   if (relay.command(op,cfg.plant,mqtt))return Outcome::PlantCommand;
   if (!strcmp(op,"victron.read") || !strcmp(op,"bms.read") ||
       !strcmp(op,"inverter.read")) return Outcome::Read;
+  if(!strcmp(op,"inverter.on") && cfg.plant.shed &&
+     (!bus.bmsOK() || bus.pack.protect || bus.pack.soc<=cfg.plant.reserve ||
+      bus.pack.series!=4 || !(bus.pack.fets&2)))return Outcome::Rejected;
   if (bus.writing()) return Outcome::Rejected;
   if (!strncmp(op,"victron.limit.",14)) {
     const char *p = op+14;

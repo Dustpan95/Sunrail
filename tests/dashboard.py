@@ -226,7 +226,8 @@ with sync_playwright() as pw:
     p.click("[type=submit]")
     p.locator("summary").filter(has_text="Configuration backup").click()
     p.set_input_files("#restore",str(saved_json))
-    p.wait_for_function("document.querySelector('#p_heater').value==='3'")
+    p.locator("#review").filter(has_text="plant.heater").wait_for()
+    assert p.input_value("#p_heater")=="3"
     assert p.evaluate("mock.plant.heater===0")
     p.select_option("#p_heater","0")
     p.uncheck("[name=bmsWrite]")

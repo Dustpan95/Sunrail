@@ -4,11 +4,17 @@
 
 An ESP32 gateway for Victron SmartSolar VE.Direct HEX and JBD / Overkill Solar battery telemetry. One board reads two UARTs, serves its own dashboard and publishes directly to MQTT over Wi-Fi.
 
-**v0.6.0 · bench candidate** — Compiled for ESP32-WROOM. Tested with simulated protocol frames and browser fixtures. Hardware validation is still required. This is a standalone replacement for an existing sketch. Verify pin assignments and MQTT consumers before upgrading.
+**v0.7.0 · bench candidate** — Compiled for ESP32-WROOM. Tested with simulated protocol frames and browser fixtures. Hardware validation is still required. This is a standalone replacement for an existing sketch. Verify pin assignments and MQTT consumers before upgrading.
 
 ![Sunrail dashboard showing simulated PV, charger and battery readings](docs/dashboard.jpg)
 
-**New in 0.6.0** · [Schedule an inverter break](docs/Control.md#daily-inverter-schedule) on the device. Try Settings → Inverter relay → Maintained, enable Daily inverter schedule and apply to demo. Energize the relay, then simulate 01:00 and 04:00. The schedule ships disabled. A verified maintained remote input and independent supply are essential. This repository does not establish the pinout of any Newpowa remote.
+**New in 0.7.0** · [Local automation and hardware guide](docs/Automation.md) · [Modbus, TLS, OPC UA and WebSocket dashboard](docs/Integrations.md)
+
+Try the [simulator](https://dustpan95.github.io/Sunrail/) in Settings. Choose **BMS OR external**, select **GPIO18**, apply to demo and disconnect the simulated probe. The heater inhibits. Try AND with one cold and one warm group. All physical accessories default off. Configure the two rule outputs, reserve, meter inputs, alarm delays and logging from the same form.
+
+The optional Linux service adds weather-based solar forecasting, OPC UA, a WebSocket dashboard and a SQLite historian. The ESP32 runs heating, load management, alarm logic and optional FRAM logging independently of that service.
+
+**Daily timer** · [Schedule an inverter break](docs/Control.md#daily-inverter-schedule) on the device. Try Settings → Inverter relay → Maintained, enable Daily inverter schedule and apply to demo. Energize the relay, then simulate 01:00 and 04:00. The schedule ships disabled. A verified maintained remote input and independent supply are essential. This repository does not establish the pinout of any Newpowa remote.
 
 Also available through the maintenance dashboard and signed MQTT are a commissioned SmartSolar maximum current setting and three paired JBD switch modes. Existing configurations retain their settings. The current setting is locked by default.
 
@@ -18,7 +24,7 @@ Also available through the maintenance dashboard and signed MQTT are a commissio
 
 ## Get the tested build
 
-Open a successful [Firmware run on main](https://github.com/Dustpan95/Sunrail/actions/workflows/build.yml?query=branch%3Amain) and download **Sunrail-0.6.0** from Artifacts while available. Sign in to GitHub to download. The bundle includes source, checksums, setup notes and both firmware formats. GitHub's source-only ZIP omits the binaries.
+Open a successful [Firmware run on main](https://github.com/Dustpan95/Sunrail/actions/workflows/build.yml?query=branch%3Amain) and download **Sunrail-0.7.0** from Artifacts while available. Sign in to GitHub to download. The bundle includes source, checksums, setup notes and both firmware formats. GitHub's source-only ZIP omits the binaries.
 
 - **Existing compatible Sunrail installation** — use `firmware/Sunrail-WROOM.sru` in the [maintenance portal](docs/Updates.md). Keep your saved settings.
 - **Blank spare board** — read [FLASHING.txt](docs/FLASHING.txt) first. The merged USB image overwrites the settings area.
@@ -66,7 +72,7 @@ A broker is optional. MQTT runs in a separate task with a bounded queue. Wi-Fi o
 
 ### Network boundary
 
-Use a trusted, isolated LAN. The web interface uses HTTP Basic authentication and the broker connection uses plain MQTT. Neither transport encrypts traffic. Do not port-forward this device. Use a VPN for off-site access, a dedicated broker login with minimum topic permissions and distinct credentials. Configuration is stored in ordinary ESP32 NVS. Protect physical and USB access. Never commit flash dumps, credentials or diagnostic exports.
+Use a trusted, isolated LAN. The web interface uses HTTP Basic authentication without transport encryption. Use MQTT TLS with a verified broker CA where available. Do not port-forward this device. Use a VPN for off-site access, a dedicated broker login with minimum topic permissions and distinct credentials. Configuration is stored in ordinary ESP32 NVS. Protect physical and USB access. Never commit flash dumps, credentials or diagnostic exports.
 
 ### Testing and contributing
 

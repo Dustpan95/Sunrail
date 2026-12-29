@@ -34,11 +34,12 @@ struct Channel {
     return true;
   }
   void tick(const OutputRule &r,const float *values,bool permit,uint64_t now) {
-    if(mode==2 && now>=until)mode=0;
+    const bool expired=mode==2 && now>=until;
+    if(expired)mode=0;
     bool valid=condition(r.first,r.level,r.band,values,left);
     valid=condition(r.second,r.other,r.band,values,right) && valid;
     demand=valid && r.first && (!r.second?left:r.either?(left||right):(left&&right));
-    if(!r.first || !permit || !valid || mode==1){
+    if(!r.first || !permit || !valid || mode==1 || (expired && !demand)){
       if(mode==2)mode=0;
       delay.since=0;
       set(false,now);
@@ -79,6 +80,14 @@ struct Plant {
     events[sequence%32]={sequence+1,t>=1704067200?uint32_t(t):0,
                          uint32_t(uptimeMs()/1000),text,value};
     ++sequence;
+  }
+  void recordCommand(const char *op,bool mqtt) {
+    // Intern only known operation names. Never retain an HTTP or broker buffer.
+    static const char *const commands[]={"victron.enable","victron.disable","bms.charge_on",
+      "bms.charge_off","bms.discharge_on","bms.discharge_off","bms.charge_only","bms.supply_only",
+      "bms.both_on","inverter.pulse","inverter.on","inverter.off"};
+    for(auto name:commands)if(!strcmp(op,name)) {log(name,mqtt);return;}
+    if(!strncmp(op,"victron.limit.",14))log(mqtt?"mqtt limit":"web limit",atoi(op+14));
   }
   void history(JsonArray a) const {
     for(unsigned i=0;i<32 && i<sequence;++i){
@@ -123,9 +132,9 @@ struct Plant {
     bool useB=p.heater && p.heater!=2, useE=p.heater>=2;
     bool validB=bus.bmsOK() && b.ntc>=p.ntcs, validE=p.probes>0;
     float bmin=100,bmax=-100,emin=100,emax=-100;
-    for(int i=0;i<p.ntcs;++i){
+    for(int i=0;i<p.ntcs && i<b.ntc && bus.bmsOK();++i){
       float v=b.temps[i];
-      if(!(v>=-40 && v<=80)) validB=false;
+      if(!(v>=-40 && v<=80)){validB=false;continue;}
       bmin=fminf(bmin,v);bmax=fmaxf(bmax,v);
     }
     for(int i=0;i<p.probes;++i){
@@ -137,7 +146,8 @@ struct Plant {
     bool valid=(!useB || validB) && (!useE || validE);
     coldest=p.heater && valid?fminf(useB?bmin:100,useE?emin:100):NAN;
     hottest=p.heater && valid?fmaxf(useB?bmax:-100,useE?emax:-100):NAN;
-    if(valid && p.heater && (hottest>=p.highTrip || hottest-coldest>=p.deltaTrip))trip=true;
+    bool hot=(useB && bmax>=p.highTrip) || (useE && emax>=p.highTrip);
+    if((heat && hot) || (valid && p.heater && hottest-coldest>=p.deltaTrip))trip=true;
     if(heat && now-heatChanged>=60000ULL*p.heatMinutes)trip=true;
     // Each group uses its coldest probe for demand. Every selected probe
     // must be good, even in OR mode. A hot probe always has veto power.
@@ -146,7 +156,7 @@ struct Plant {
     bool want=p.heater==1?bCold:p.heater==2?eCold:p.heater==3?(bCold||eCold):(bCold&&eCold);
     bool ready=heatReady.held(valid && permit && !trip && !heatOff,now,10);
     heatReason=!p.heater?"disabled":trip?"trip":!valid?"sensor":!permit?"interlock":
-      heatOff?"off":!want?"satisfied":!ready || (!heat && now-heatChanged<30000)?"waiting":"heating";
+      heatOff?"off":hot?"warm":!want?"satisfied":!ready || (!heat && now-heatChanged<30000)?"waiting":"heating";
     bool next=!strcmp(heatReason,"heating");
     if(next!=heat){heat=next;heatChanged=now;log("heater",heat);}
   }
@@ -201,11 +211,12 @@ struct Plant {
     if(spread.held(cellDelta>=p.spreadAlarm-((alarms&2)?p.spreadAlarm/10:0),now,p.alarmDelay))mask|=2;
     if(cfg.bms && !fresh && now>6000)mask|=4;
     if(fresh && b.protect)mask|=8;
-    if(p.heater && !std::isfinite(coldest))mask|=16;
+    if(p.heater && !std::isfinite(coldest) && now>6000)mask|=16;
     if(trip)mask|=32;
     if(mismatch)mask|=64;
     if(shedNow)mask|=128;
-    if(ioFault || (p.meters && !measured) || (p.probes && !std::isfinite(external)))mask|=256;
+    if(ioFault || (now>6000 && ((p.meters && !measured) || (p.probes && !std::isfinite(external)) ||
+       (p.fram && !framOK) || (p.rtc && !rtcOK) || (p.oled && !displayOK))))mask|=256;
     if(!bus.veOK() && now>10000)mask|=512;
     if(bus.fresh(6) && bus.samples[6].value)mask|=1024;
     alarm(mask);

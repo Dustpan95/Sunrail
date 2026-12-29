@@ -1,4 +1,4 @@
-# Signed MQTT controls · Sunrail 0.6.0
+# Signed MQTT controls · Sunrail 0.7.0
 
 The gateway publishes telemetry without any command subscription by default. Enabling signed requests adds one subscription and two non-retained response topics. This is a bench candidate. No controller, BMS or inverter has been switched during development.
 
@@ -25,6 +25,11 @@ python tools/sunrail.py --host BROKER --root solar inverter.pulse --confirm
 
 | Operation | Result |
 |---|---|
+| plant.read | Snapshot of automation, meter and alarm state |
+| plant.ack | Acknowledge alarms. Does not clear active faults. |
+| heater.off / heater.auto | Inhibit heat or return to the thermostat. There is no forced ON. |
+| aux1.off / aux1.auto / aux1.hand | Off, automatic or timed Hand for auxiliary 1 |
+| aux2.off / aux2.auto / aux2.hand | Same modes for auxiliary 2 |
 | victron.read | Latest controller snapshot including freshness, PV, output and charger mode |
 | victron.enable / victron.disable | Change the software switch and verify the mode |
 | victron.limit.N | Set whole amps from 1 to the locally commissioned ceiling, e.g. `victron.limit.15` for 15 A. Both the ceiling and MQTT charger permission are required. Verify `limit_a`. |
@@ -35,6 +40,8 @@ python tools/sunrail.py --host BROKER --root solar inverter.pulse --confirm
 | inverter.read | Relay mode, readiness, contact, pulse length, schedule state, times, minimum SOC and pending restart |
 | inverter.on / inverter.off | Energize or release the maintained relay. OFF cancels scheduled restoration |
 | inverter.pulse | One momentary press with automatic release |
+
+Enable signed auxiliary commands separately on the maintenance AP. The local-only heater trip reset uses `plant.reset`. MQTT cannot reset the trip. HTTP and MQTT operator modes apply in RAM. A reboot restores commissioned Auto logic. An accepted output request can still be blocked by interlocks. See [Integrations](Integrations.md) for TLS and telemetry.
 
 Reads return the latest acquisition snapshot. Check `data.ok` for the charger and BMS. Individual values expire as described in [Telemetry](Telemetry.md). There is no unrestricted register write, protection reset or settings upload over MQTT.
 
@@ -52,6 +59,6 @@ Choose a new request ID of 1–24 ASCII letters, digits, dots, underscores or hy
 
 Each 128-bit nonce expires after 15 seconds or one authenticated request. Reconnecting replaces the nonce. A signed request consumes it even if the operation is rejected. Wait for a new nonce after each operation. Invalid signatures, expired or duplicate requests are ignored. Monitor `refused` in diagnostics. The MQTT library does not expose the retain flag on delivery. Session rotation prevents old retained requests from executing on reconnect. A newly published retained command can still be delivered live. Never retain commands.
 
-A `snapshot` completes a read. For a serial write, `accepted` starts checks and `verified` confirms the requested state. `rejected` or `unverified` needs local review. An `output` response reports a relay command only. The inverter status remains unknown. A timeout or missing response can occur after a physical change. Inspect the actual device before acting again. Never automatically retry a toggle.
+A `snapshot` completes a read. For a serial write, `accepted` starts checks and `verified` confirms the requested state. `rejected` or `unverified` needs local review. An `output` response reports an operator request. Check subsequent plant data for commanded state and optional inverter feedback. A timeout or missing response can occur after a physical change. Inspect the actual device before acting again. Never automatically retry a toggle.
 
-HTTP and MQTT are unencrypted. The HMAC authenticates requests only. It does not encrypt broker credentials or authenticate replies. Use an isolated private network, trusted broker, per-topic ACLs and VPN for off-site access. The signing key is stored in ordinary NVS. Protect physical access, backups and the maintenance AP.
+HTTP and default MQTT are unencrypted. Enable broker TLS with a CA certificate. The HMAC authenticates requests only. It does not encrypt broker credentials or authenticate replies. Use an isolated private network, trusted broker, per-topic ACLs and VPN for off-site access. The signing key is stored in ordinary NVS. Protect physical access, backups and the maintenance AP.

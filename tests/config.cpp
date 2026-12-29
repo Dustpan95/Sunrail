@@ -201,6 +201,11 @@ int main() {
   assert(full.store() && saved.size() <= 2048);
   String encoded = saved;
   assert(reboot.load(true) && reboot.store() && saved == encoded);
+  full.plant.probes=2;full.plant.heater=4;full.plant.rtc=full.plant.oled=full.plant.fram=1;
+  full.plant.rule[0].first=full.plant.rule[1].first=3;
+  full.plant.meters=full.plant.modbus=full.plant.tls=1;
+  assert(full.store() && saved.size()<=3800 && reboot.load(true) && reboot.plant.same(full.plant));
+  std::cout<<"Extended settings fixture "<<saved.size()<<" bytes.\n";
   assert(!handles);
   std::cout << "Full-length settings round trip: " << encoded.size()
             << " encoded bytes.\n";

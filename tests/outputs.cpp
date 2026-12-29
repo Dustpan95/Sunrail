@@ -199,6 +199,9 @@ void mqttTest(bool bridge) {
     strcpy(in.data,msg.c_str());
     remote.run(session,msg.empty()?nullptr:&in,cfg,bus,relay,send);
   };
+  cfg.plant.auxRemote=bridge;
+  cfg.plant.rule[0].first=1;
+  cfg.plant.heater=1;
   cfg.limitCap=20;
   cfg.veWrite=cfg.bmsWrite=bridge;
   run("");
@@ -227,6 +230,8 @@ void mqttTest(bool bridge) {
   for(auto op:{"bms.charge_on","victron.enable","inverter.pulse","typo"}) {
     run(req(op)); assert(results.back()=="rejected");
   }
+  run(req("heater.auto"));assert(results.back()=="rejected");
+  run(req("aux1.hand"));assert(results.back()=="rejected");
   run(req("inverter.on")); assert(high && results.back()=="output");
   auto off=req("inverter.off");
   run(sign("wrong",remote.nonce,"inverter.off"));

@@ -1,4 +1,4 @@
-# Telemetry contract · v0.6.0
+# Telemetry contract · v0.7.0
 
 See [signed commands and response topics](MQTT-Control.md) for optional control. Use a unique base topic per gateway. The default is `solar`. All data messages are non-retained QoS 0. The status marker is retained, with a QoS 1 Last Will. A successful local send does not prove that a subscriber received the message. Expire data at the consumer after at least three publish periods and check each payload's quality. Broker reconnect immediately schedules current live data and diagnostics, followed by a history pass. There is no persistent real-time queue.
 
@@ -8,6 +8,7 @@ If either serial link expires, its live topic continues to report `ok: false` wh
 
 | Suffix below the base topic | Cadence | Contents |
 |---|---|---|
+| plant | Configured interval and event changes | [Outputs, alarms, temperature and energy analytics](Integrations.md) |
 | availability | On broker connect or unexpected disconnect | Plain text online or offline for the gateway |
 | victron/live | 1–300 seconds, default 5 | Live values, controller parameters, output and load estimates, quality |
 | energy | Same, with BMS polling enabled | Calculated watts, inverter efficiency, time quality and five energy periods |

@@ -1467,10 +1467,10 @@
         if(p.heater>=2)xs.push(t);
         const missing=xs.includes(null), valid=xs.length && !missing;
         const cold=valid?Math.min(...xs):null, hot=valid?Math.max(...xs):null;
-        if(valid && (hot>=p.highTrip || hot-cold>=p.deltaTrip))simTrip=true;
+        if(valid && ((data?.plant?.heater && hot>=p.highTrip) || hot-cold>=p.deltaTrip))simTrip=true;
         const permit=b.ok && (b.fets&2) && b.soc>p.reserve && !b.protect;
         const demand=valid && (p.heater===4?hot:cold)<=p.heatOn;
-        const state=!p.heater?"disabled":simTrip?"trip":missing?"sensor":!permit?"interlock":simHeatOff?"off":demand?"heating":"satisfied";
+        const state=!p.heater?"disabled":simTrip?"trip":missing?"sensor":!permit?"interlock":simHeatOff?"off":hot>=p.highTrip?"warm":demand?"heating":"satisfied";
         const ac=p.meters?load*.9:null;
         const inputs=[b.soc,b.ok && v.ok?b.v*b.a:null,t,b.v,ac];
         const test=(k,n)=>!k?true:inputs[(k-1)>>1]==null?null:k%2?inputs[(k-1)>>1]>=n:inputs[(k-1)>>1]<=n;

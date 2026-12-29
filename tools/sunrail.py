@@ -1,4 +1,4 @@
-"""One signed Sunrail request. MQTT is plaintext. Use an isolated LAN."""
+"""One signed Sunrail request. Use --ca and the TLS listener port for encrypted MQTT. Use an isolated LAN."""
 import argparse
 import hashlib
 import hmac

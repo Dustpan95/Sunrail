@@ -400,6 +400,7 @@ void setupWeb() {
     const char *op=doc["op"];
     gate.challenge=0;
     Outcome r = dispatch(op,cfg,bus,relay,false);
+    if(r==Outcome::Accepted || r==Outcome::Output)relay.recordCommand(op,false);
     if(r==Outcome::PlantCommand)http.send(200,"text/plain","Request recorded. Check interlocks and live status.");
     else if (r==Outcome::Accepted) http.send(202,"text/plain","Checking device. Wait for readback.");
     else if (r==Outcome::Output) http.send(200,"text/plain","Relay commanded. Inverter state unknown.");
@@ -411,7 +412,7 @@ void setupWeb() {
     const int result = http.header("Content-Type") != "application/json" ? 400 :
         gate.submit(bus, commandWindow() && !bus.fet.busy() && setupClient(), cfg.bms,
                     body.c_str(), body.length());
-    if(result==202)relay.log("web charger");
+    if(result==202)relay.recordCommand(bus.control.enable?"victron.enable":"victron.disable",false);
     const char *message = "Expected enable and challenge.";
     if (result == 403) message = "Use the physically opened maintenance AP.";
     if (result == 409) message = "Check live links, battery permission and command status. Wait for refresh.";
@@ -542,6 +543,7 @@ void setupWeb() {
       http.send(500, "text/plain", "Flash write failed");
       return;
     }
+    hardware.allOff();
     http.send(200, "text/plain", "Saved. Rebooting. Check USB for the new IP.");
     rebootAt = millis();
   });
@@ -700,7 +702,10 @@ void loop() {
   }
   if (!ota.pending && cfg.relayMode && !relay.ready && !relay.drive) setupRelay();
   if(!hardware.initialized && !ota.pending)hardware.begin(cfg.plant,relay);
+  bool chargerBusy=bus.control.busy(),fetBusy=bus.fet.busy();
   bus.tick(cfg.bms, remote.pending ? (mqttWindow() && remote.session==sessions.load()) : commandWindow());
+  if(chargerBusy && !bus.control.busy())relay.log(bus.control.status,bus.control.verified);
+  if(fetBusy && !bus.fet.busy())relay.log(bus.fet.status,bus.fet.verified);
   network();
   static uint32_t lastMeter = 0;
   if (millis() - lastMeter >= 100) {

@@ -1,6 +1,6 @@
 # Charger, BMS and inverter control
 
-Sunrail 0.6.0 keeps writes off during ordinary monitoring. Operators can use the physically opened maintenance AP or explicitly enable [signed MQTT requests](MQTT-Control.md). Allowed writes cover the Victron software switch and maximum charge current, JBD charge and discharge FETs, and a separate inverter relay. Protection thresholds, chemistry, calibration and factory-mode programming remain outside this interface.
+Sunrail 0.7.0 keeps writes off during ordinary monitoring. Operators can use the physically opened maintenance AP or explicitly enable [signed MQTT requests](MQTT-Control.md). Allowed writes cover the Victron software switch and maximum charge current, JBD charge and discharge FETs, and a separate inverter relay. Protection thresholds, chemistry, calibration and factory-mode programming remain outside this interface.
 
 **Bench candidate.** Test with an isolated interface on a supervised spare system. Keep independent protection, a way to check and restore the charger locally, and sufficient battery reserve. Disabling charging can deplete a battery supplying an inverter. The software switch does not isolate PV or battery terminals. Ending the maintenance window does not undo a command.
 
@@ -22,16 +22,18 @@ Sunrail reads the hardware name (05) after initial status and again before switc
 
 Verify the inverter model and remote schematic first. Only use this design for an input documented to accept an isolated voltage-free contact. Do not short unknown pins or connect the ESP32 to a remote data bus. Use an isolated 3.3 V compatible relay driver, separate suitable coil supply, suppression and hardware bias to the inactive level through reset. Do not drive a coil or switch inverter power directly with a GPIO. Verify COM/NO operation on the disconnected contact using a meter before attaching a remote cable.
 
-The relay defaults to disabled. GPIO25 is the proposed pin and all UART collisions are rejected when enabled. Active-low selects the driver polarity. Maintained holds the output until changed or reset, including during a network outage. Momentary pulses for 100–5000 ms (default 500 ms) with an independent ESP timer and one-second cooldown. Software timing is not a safety-rated maximum. Use a hardware one-shot if duration is critical. Boot and restart release the output. No last output is stored. A switch pulse can toggle either direction. There is no inverter feedback input. The UI displays relay drive, never inferred inverter power.
+The relay defaults to disabled. GPIO25 is the proposed pin and all UART collisions are rejected when enabled. Active-low selects the driver polarity. Maintained holds the output until changed or reset, including during a network outage. Momentary pulses for 100–5000 ms (default 500 ms) with an independent ESP timer and one-second cooldown. Software timing is not a safety-rated maximum. Use a hardware one-shot if duration is critical. Boot and restart release the output. No last output is stored. A switch pulse can toggle either direction. Optional isolated feedback on GPIO39 reports actual run indication separately from the drive command.
+
+See [local automation](Automation.md) for the optional independent heater, two auxiliary channels, inverter feedback, load guard and battery reserve.
 
 ## Daily inverter schedule
 
-This is a local daily timer. It works without an MQTT broker, a home automation service or an Internet connection after an NTP sync. For a LAN-only installation use a local NTP server. On every boot, outputs start released and automatic operation waits for a fresh time sync.
+This is a local daily timer. It works without an MQTT broker, a home automation service or an Internet connection after an NTP sync. For a LAN-only installation use a local NTP server. On every boot the inverter starts released. The timer needs a fresh NTP sync or a valid optional RTC.
 
 1. Verify independent, protected gateway power and a documented maintained contact where closing means ON and opening means OFF. The [Newpowa listing](https://www.newpowa.com/powall-2000w-pure-sine-wave-inverter-with-remote-control/) alone does not establish that interface. A remote with a toggle button or data link is unsuitable. Keep the load disconnected during initial testing.
 2. On the maintenance AP, select **Maintained**, set the NTP server and time zone, enable BMS polling and choose **Daily inverter schedule**. Set off and restart times and minimum restart SOC. The defaults are 01:00–04:00 and 25%. Save and restart. Automatic power restoration can start connected equipment unattended.
 3. Once commissioned, explicitly energize the relay via the maintenance page or signed MQTT. When scheduling is enabled, normal maintenance timeout returns to station Wi-Fi without reboot. Saving configuration or rebooting always releases the output and requires manual rearming. In the demo, use the Simulate buttons after energizing.
-4. Check **Inverter remote**, `d.relay` on the live API or `relay` in MQTT diagnostics. The gateway only knows the commanded contact state. A separate feedback input would be needed to verify AC power.
+4. Check **Inverter remote**, `d.relay` on the live API or `relay` in MQTT diagnostics. Without the optional feedback input the gateway only knows the commanded contact state.
 
 The local window includes the off minute and excludes the restart minute. Midnight crossings are allowed. On a repeated hour, the first occurrence wins. A skipped boundary is evaluated at the next observed local minute. A manual ON within an already observed quiet period overrides it until the next shutdown. Manual OFF cancels a pending restart. A cold boot never closes the relay, even during daytime. If a relay is already energized at first sync inside the window, it releases.
 

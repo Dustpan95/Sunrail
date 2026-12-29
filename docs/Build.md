@@ -1,6 +1,6 @@
 # Build list and commissioning
 
-Sunrail v0.6.0 · ESP32-WROOM-32 development board · SmartSolar MPPT 100/30 · optional JBD UART BMS
+Sunrail v0.7.0 · ESP32-WROOM-32 development board · SmartSolar MPPT 100/30 · optional JBD UART BMS
 
 Monitoring is read-only by default. Review the [manual charger control procedure](Control.md) before using maintenance mode. Keep all charger, BMS, fuse and disconnect protections independent of the ESP32. First test with the two data cables unplugged. Back up the existing application and flash before replacing firmware. Do not publish a board backup because it can contain credentials.
 
@@ -19,6 +19,8 @@ Monitoring is read-only by default. Review the [manual charger control procedure
 | 1 set | Enclosure, terminals, strain relief, insulated wire, standoffs, data USB cable | Nonmetallic around the onboard antenna. Use a suitably protected low-voltage branch with source-side overcurrent protection sized for the wire and converter. |
 
 For inverter control add a compatible isolated dry-contact relay driver, supply, suppression and inactive bias. Read [inverter remote requirements](Control.md#inverter-remote) first. The optional GPIO defaults to 25 with relay operation disabled.
+
+See the [add-on parts, pin assignments and heater commissioning procedure](Automation.md) for probes, automation outputs, metering, RTC, display and FRAM.
 
 ## Wiring
 

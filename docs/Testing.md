@@ -1,4 +1,10 @@
-# Sunrail 0.6.0 regression report
+# Sunrail 0.7.0 regression report
+
+New host cases cover 20 heater source combinations, missing inputs, hysteresis, warm idle, high trip, disagreement, maximum runtime, low reserve, loss of discharge permission, timed Hand expiry, Boolean rules, metering, inverter load deferral and shedding, first-out, acknowledgment and Modbus framing. The extended configuration fixture used 2,355 of 3,800 allowed bytes. The old configuration fixture remains 1,706 bytes.
+
+CI checks the ESP32 application and packaging, Chromium simulation, signed commands over loopback, the SQLite and forecast functions, a live local WebSocket and read-only OPC UA. Run `python tests/gateway.py --opc` after installing gateway/requirements.txt. The forecast tests use recorded-style fixtures without sending a location. See the [bench checklist](Automation.md#bench-checklist) for outstanding hardware work. No physical device was flashed or controlled.
+
+## Previous baseline · 0.6.0
 
 Host tests exercise scheduled shutdown, manual cancellation, reboot, SOC and protection interlocks, missing or discontinuous time, midnight and both US Central DST transitions. Mock UART tests exercise three paired FET targets, current caps, standalone checks, dropped and mismatched replies and the readback cache. The full-length settings fixture used 1,706 bytes within the 2,048-byte storage limit. CI also tests the simulated dashboard and loopback MQTT client.
 
