@@ -10,3 +10,4 @@ secrets.*
 include/Dashboard.h
 _site/
 dist/
+*.sqlite*

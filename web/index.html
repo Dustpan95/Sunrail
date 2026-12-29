@@ -673,6 +673,11 @@
       #sample, .detail b {
         overflow-wrap: anywhere;
       }
+      summary {font-size:16px;font-weight:700;cursor:pointer}
+      details[open] > summary {color:var(--teal)}
+      #eventList {font:12px/1.65 monospace;max-height:19em;overflow:auto}
+      #plantStatus .detail,#automationSummary .detail {gap:6px;flex-wrap:wrap}
+      .actions label {min-width:0;max-width:100%}
       .inputs, .inputs > *, .box {
         min-width: 0;
       }
@@ -1123,6 +1128,8 @@
             '<div id="dynamic"></div><div class="grid"><div class="box"><div class="row"><h2>Live trend</h2><div class="flex"><select aria-label="Measurement" id="metric"><option value="power">Power</option><option value="voltage">Voltage</option><option value="current">Current</option></select><select aria-label="Time window" id="range"><option value="5">5 min</option><option value="15">15 min</option><option value="60">1 hour</option></select></div></div><div class="legend"></div><canvas class="chart" aria-label="Live trend in this browser"></canvas></div><div id="cells"></div></div><div id="energy" class="box"></div><div class="grid" id="lower"></div>';
         $("#dynamic").innerHTML = section;
         $("#energy").innerHTML = energyView(v,d,data.energy);
+        if(!$("#automationSummary"))view.insertAdjacentHTML("beforeend",'<div class="box mt" id="automationSummary"></div>');
+        $("#automationSummary").innerHTML=plantStatus();
         $("#cells").innerHTML = cellBox(b);
         $("#range").value = range;
         $("#metric").value = metric;
@@ -1442,16 +1449,246 @@
       let demoFets = 3, demoRelay = false, pulseTimer, outputMessage = "";
       let demoLimit = 30, demoPending = false, demoBlocked = false;
       const hhmm = m => [Math.floor(m/60),m%60].map(v=>String(v).padStart(2,"0")).join(":");
+      const alarmNames=["Low SOC","Cell spread","BMS unavailable","Battery protection","Heater sensor","Heater trip","Inverter feedback","Load shed","I/O fault","VE.Direct unavailable","Charger fault"];
+      function alarmList(mask) {
+        return alarmNames.filter((_,i)=>mask & (1<<i)).join(" · ") || "None";
+      }
+      const blankRule=()=>({first:0,level:0,second:0,other:0,either:0,band:1,onDelay:10,offDelay:2,minRun:10,minRest:30});
+      const plantDefaults=()=>({heater:0,probes:0,ntcs:2,heatOn:4,heatOff:9,highTrip:18,deltaTrip:10,heatMinutes:30,
+        reserve:25,shed:0,shedDelay:30,feedback:0,idleW:10,loadGuard:0,loadW:20,quietSec:600,meters:0,acScale:2500,
+        dcScale:3000,ratedAh:0,lowAlarm:20,spreadAlarm:80,alarmDelay:10,alarmBand:3,handSec:60,rtc:0,oled:0,
+        fram:0,tls:0,modbus:0,ackRegister:0,auxRemote:0,a:blankRule(),b:blankRule()});
+      let lastMask=0,simCold=2,simExternal=6,simDisconnected=false,simTrip=false,simHeatOff=false,simModes=[0,0],simUnacked=0;
+      function previewPlant(frame) {
+        const p=mock.plant, b=frame.b, v=frame.v;
+        const t=simDisconnected?null:simExternal, xs=[];
+        if(b.ok)b.temps_c=[simCold,simCold+0.2];
+        if(p.heater && p.heater!==2)xs.push(b.ok && p.ntcs<=2?simCold:null);
+        if(p.heater>=2)xs.push(t);
+        const missing=xs.includes(null), valid=xs.length && !missing;
+        const cold=valid?Math.min(...xs):null, hot=valid?Math.max(...xs):null;
+        if(valid && (hot>=p.highTrip || hot-cold>=p.deltaTrip))simTrip=true;
+        const permit=b.ok && (b.fets&2) && b.soc>p.reserve && !b.protect;
+        const demand=valid && (p.heater===4?hot:cold)<=p.heatOn;
+        const state=!p.heater?"disabled":simTrip?"trip":missing?"sensor":!permit?"interlock":simHeatOff?"off":demand?"heating":"satisfied";
+        const ac=p.meters?load*.9:null;
+        const inputs=[b.soc,b.ok && v.ok?b.v*b.a:null,t,b.v,ac];
+        const test=(k,n)=>!k?true:inputs[(k-1)>>1]==null?null:k%2?inputs[(k-1)>>1]>=n:inputs[(k-1)>>1]<=n;
+        const aux=(r,i)=>{
+          const a=test(r.first,r.level), z=test(r.second,r.other), mode=simModes[i];
+          const demand=!!r.first && a!=null && z!=null && (!r.second?a:r.either?a||z:a&&z);
+          return {demand,mode,on:!!(r.first && permit && a!=null && z!=null && mode!==1 && (mode===2 || demand))};
+        };
+        const alarm=(b.ok?0:4)|(missing?16:0)|(simTrip?32:0)|(v.ok?0:512)|(b.soc<=p.lowAlarm?1:0);
+        simUnacked|=alarm & ~lastMask;lastMask=alarm;
+        return {heater:state==="heating",heat_state:state,cold_c:cold,hot_c:hot,
+          probe1_c:p.probes?t:null,probe2_c:p.probes===2?t:null,aux1:aux(p.a,0),aux2:aux(p.b,1),
+          trip:simTrip,permit,alarm,unacked:simUnacked,first:alarm&-alarm,ac_w:ac,dc_w:p.meters?load:null,
+          eff_pct:p.meters && load?90:null,inverter_on:p.feedback?demoRelay:null,
+          idle_wh:p.feedback && p.meters?48:null,saved_est_wh:p.feedback?28.8:null,
+          to_full_h:b.ok && b.a>.25?(b.capacity_ah-b.remaining_ah)/b.a:null,
+          to_reserve_h:b.ok && b.a<-.25?Math.max(0,(b.remaining_ah-b.capacity_ah*p.reserve/100)/-b.a):null,
+          capacity_pct:p.ratedAh && b.ok?100*b.capacity_ah/p.ratedAh:null,equiv_cycles:p.ratedAh?16.35:null,
+          sag_mohm:b.ok?4.2:null,discharged_ah:79.4,rtc:p.rtc,oled:p.oled,fram:p.fram};
+      }
+      function plantStatus() {
+        const x=data.plant;
+        if(offline || !x)return '<p>Automation data unavailable.</p>';
+        const f=(v,u,n=1)=>v==null?"—":fmt(v,n)+" "+u;
+        const row=(k,v)=>line(k,esc(v));
+        const channel=(a)=>["Auto","Off","Hand"][a.mode]+" · "+(a.on?"ON":"OFF")+" · "+(a.demand?"rule true":"rule false");
+        return '<div class="row"><h2>Automation</h2>'+tag(x.alarm?"Alarm":"Monitoring",!!x.alarm)+'</div>'+
+          (x.alarm || x.unacked?'<p class="notice warn">Active · '+alarmList(x.alarm)+'<br>First out · '+alarmList(x.first)+'<br>Unacknowledged · '+alarmList(x.unacked)+'</p>':"")+
+          '<div class="inputs"><div>'+row("Battery heater",x.heat_state)+row("Selected range",f(x.cold_c,"°C")+" / "+f(x.hot_c,"°C"))+
+          row("External 1 / 2",f(x.probe1_c,"°C")+" / "+f(x.probe2_c,"°C"))+row("Aux 1",channel(x.aux1))+row("Aux 2",channel(x.aux2))+
+          row("Inverter feedback",x.inverter_on==null?"Unknown":x.inverter_on?"Running":"Off")+'</div><div>'+
+          row("Time to reserve",f(x.to_reserve_h,"h"))+row("Time to full",f(x.to_full_h,"h"))+
+          row("AC / DC meters",f(x.ac_w,"W")+" / "+f(x.dc_w,"W"))+row("Measured efficiency",f(x.eff_pct,"%"))+
+          row("Idle / est. saved",f(x.idle_wh,"Wh")+" / "+f(x.saved_est_wh,"Wh"))+
+          row("Capacity vs. rated",f(x.capacity_pct,"%"))+row("Last load step",f(x.sag_mohm,"mΩ",2))+
+          row("Discharge / cycles",f(x.discharged_ah,"Ah")+" / "+f(x.equiv_cycles,"",3))+'</div></div>'+
+          '<p>Estimates use recent net current. Energy and equivalent cycles here cover this boot. Capacity uses the BMS report. Clock · '+esc(data.d.clock_source || "demo")+
+          ' · Online accessories · '+(["rtc","oled","fram"].filter(k=>x[k]).join(", ")||"none")+'</p>';
+      }
+      const conditions=["Disabled","SOC ≥ %","SOC ≤ %","Net charge ≥ W","Net charge ≤ W","Coldest external ≥ °C","Coldest external ≤ °C",
+        "Pack ≥ V","Pack ≤ V","Metered AC ≥ W","Metered AC ≤ W"];
+      function plantSettings(){
+        function field(k,label,range){
+          const v=k.includes(".")?C.plant[k[0]][k.slice(2)]:C.plant[k];
+          const id=' data-plant="'+k+'" id="p_'+k.replace(".","_")+'"';
+          if(!range)return '<label class="flex"><input type="checkbox"'+id+(v?" checked":"")+'>'+label+'</label>';
+          const control=typeof range[0]==="string" ? '<select'+id+'>'+range.map((s,i)=>'<option value="'+i+'"'+(v===i?' selected':'')+'>'+s+'</option>').join("")+'</select>' :
+            '<input type="number" required'+id+' value="'+v+'" min="'+range[0]+'" max="'+range[1]+'">';
+          return '<label>'+label+control+'</label>';
+        }
+        function group(title,hint,controls,open=false){
+          return '<details class="box mt"'+(open?" open":"")+'><summary>'+title+'</summary><p class="mt">'+hint+'</p><div class="inputs">'+controls+'</div></details>';
+        }
+        function rule(k,pin){
+          const f=(n,l,r)=>field(k+"."+n,l,r);
+          return group("Aux "+(k==="a"?1:2)+" · GPIO"+pin,
+            "Whole units. A disabled second comparison uses only the first. For solar diversion, require high SOC AND positive net charging watts. A lost input inhibits the entire rule.",
+            f("first","First comparison",conditions)+f("level","Threshold",[-10000,10000])+f("either","Logic",["AND","OR"])+
+            f("second","Second comparison",conditions)+f("other","Second threshold",[-10000,10000])+f("band","Deadband · each input’s units",[0,500])+
+            f("onDelay","ON delay · s",[0,3600])+f("offDelay","OFF delay · s",[0,3600])+f("minRun","Minimum ON · s",[0,3600])+f("minRest","Minimum OFF · s",[0,3600]));
+        }
+        return group("Battery heater · GPIO32","Fit a separate thermostat, thermal fuse and suitable power driver. Use probes attached to the cells. Missing selected sensors block heat. Both groups must be valid even in OR mode. Temperatures here are always °C.",
+          field("heater","Temperature demand",["Disabled","BMS only","External only","BMS OR external","BMS AND external"])+
+          field("probes","DS18B20 inputs",["None","GPIO18","GPIO18 and GPIO19"])+field("ntcs","Use first N BMS probes",[1,16])+
+          field("heatOn","Start at or below · °C",[-25,18])+field("heatOff","Stop at or above · °C",[-24,20])+field("highTrip","High trip · °C",[1,30])+
+          field("deltaTrip","Spread trip · °C",[1,25])+field("heatMinutes","Maximum heating · min",[1,120]),true)+
+          group("Load management & metering","The reserve blocks all three new outputs. Shedding also releases a maintained inverter contact and requires manual rearming. Meters use isolated 0.5–2.5 V transducers.",
+          field("reserve","Reserve SOC · %",[1,95])+field("ratedAh","Nameplate Ah · 0 unknown",[0,5000])+
+          field("feedback","Run feedback · GPIO39")+field("meters","AC / DC meters · GPIO34 / 35")+
+          field("acScale","AC full scale · W",[50,10000])+field("dcScale","DC full scale · W",[50,10000])+
+          field("idleW","Idle estimate · W",[0,100])+field("shed","Shed inverter at reserve")+
+          field("shedDelay","Low SOC delay · s",[1,600])+field("loadGuard","Wait for low AC load before shutdown")+
+          field("loadW","Idle threshold · W",[1,500])+field("quietSec","Continuous low load · s",[5,3600]))+
+          rule("a",33)+rule("b",23)+
+          group("Alarms, logging & connections","I²C uses GPIO21 and GPIO22. Use dedicated blank FRAM. Modbus has no authentication. Only enable on a trusted control network. MQTT TLS requires a CA and valid clock.",
+          field("lowAlarm","Low SOC alarm · %",[1,99])+field("alarmBand","SOC deadband · %",[1,15])+field("spreadAlarm","Cell spread · mV",[5,1000])+
+          field("alarmDelay","SOC / spread delay · s",[0,600])+field("handSec","Timed Hand · s",[5,600])+
+          field("rtc","DS3231 clock")+field("oled","SSD1306 display")+field("fram","32 KiB FRAM minute log")+field("tls","Verify MQTT broker with TLS")+
+          field("modbus","Modbus TCP · port 502")+field("ackRegister","Allow Modbus alarm acknowledgment")+field("auxRemote","Allow signed MQTT auxiliary commands"));
+      }
+      function checkPlant(a) {
+        const p=a.plant;
+        if(!(p.heatOn<p.heatOff && p.heatOff<p.highTrip))return "Require heater start < stop < high trip.";
+        if(p.heater>=2 && !p.probes)return "Select at least one external temperature input.";
+        if((p.heater || p.a.first || p.b.first || p.shed) && !a.bms)return "Battery interlocks require BMS polling.";
+        if((p.shed || p.feedback) && a.relayMode!==1)return "Shedding and feedback need a maintained relay.";
+        if(p.shed && a.schedule && a.restartSoc<=p.reserve)return "Restart SOC must exceed reserve.";
+        if(p.loadGuard && (!a.schedule || !p.meters))return "Load guard requires scheduling and AC/DC meters.";
+        if(p.ackRegister && !p.modbus)return "Enable Modbus before its acknowledgment register.";
+        if(p.auxRemote && !a.remote)return "Enable signed MQTT first.";
+        if(p.tls && !a.host)return "TLS needs a broker hostname.";
+        for(const r of [p.a,p.b]){
+          if(!r.first && r.second)return "Choose the first comparison first.";
+          for(const c of [r.first,r.second]){
+            if([5,6].includes(c) && !p.probes)return "The rule needs an external probe.";
+            if(c>=9 && !p.meters)return "Enable AC metering for that comparison.";
+          }
+        }
+        const pins=[p.heater?32:0,p.a.first?33:0,p.b.first?23:0,p.probes?18:0,p.probes===2?19:0];
+        if(p.rtc || p.oled || p.fram)pins.push(21,22);
+        for(const pin of [a.vrx,a.vtx,a.brx,a.btx,a.relayMode?a.relayPin:-1])
+          if(pins.includes(pin))return "GPIO"+pin+" conflicts with an automation accessory.";
+      }
+      function toolsUI(){
+        return '<div class="box mt"><div id="plantStatus"></div><div id="plantActions" class="actions"></div>'+
+          (demo?'<p>Simulated demand preview. Timers and hysteresis are skipped. Outputs stay in this tab.</p><div class="inputs"><label>BMS group · °C<input id="simCold" type="number" min="-40" max="80" value="'+simCold+'"></label><label>External group · °C<input id="simExt" type="number" min="-40" max="80" value="'+simExternal+'"></label><label class="flex"><input id="simLost" type="checkbox" '+(simDisconnected?"checked":"")+'>Disconnect external probes</label></div>':'')+
+          '<div class="actions"><button id="events">Event log</button><button id="journal">FRAM readings</button></div><pre style="white-space:pre-wrap;overflow-wrap:anywhere" id="eventList"></pre></div>'+
+          '<details class="box mt"><summary>Configuration backup & restore</summary><p>Exports saved settings, including network names. Passwords, command keys and trust certificates are excluded. Import fills the form for review only.</p>'+
+          '<div class="actions"><button id="backup">Export settings</button><label>Review backup<input type="file" id="restore" accept=".json"></label></div><p id="review"></p>'+
+          (demo?"":'<p>Install a public broker CA from the maintenance AP. This restarts the gateway. Never upload a private key.</p><input id="cert" type="file" accept=".pem,.crt"><button id="trust">Install CA</button>')+'</details>';
+      }
+      function bindTools(){
+        const redraw=()=>{data=fixture(count());update();};
+        if(demo){
+          $("#simCold").onchange=e=>{simCold=+e.target.value;redraw();};
+          $("#simExt").onchange=e=>{simExternal=+e.target.value;redraw();};
+          $("#simLost").onchange=e=>{simDisconnected=e.target.checked;redraw();};
+        } else $("#trust").onclick=async()=>{
+          const cert=$("#cert").files[0];
+          if(!cert || cert.size>3000)return toast("Choose a single CA PEM up to 3000 bytes.");
+          const body=await cert.text();
+          if(!body.startsWith("-----BEGIN CERTIFICATE-----") || /PRIVATE KEY/.test(body))return toast("Public CA only.");
+          if(!confirm("Replace broker CA and restart the device?"))return;
+          try {
+            const res=await fetch("/api/ca",{method:"POST",headers:{"X-Sunrail":"1","Content-Type":"text/plain"},body});
+            toast(await res.text());
+            if(res.ok)setTimeout(()=>location.reload(),6500);
+          } catch {toast("Check the gateway before retrying.");}
+        };
+        $("#events").onclick=async()=>{
+          try{
+            const rows=demo?[[2,0,15,"Demo alarm mask",data.plant.alarm],[1,0,0,"Demo startup",0]]:await api("events");
+            $("#eventList").textContent=rows.map(([id,t,s,k,v])=>"#"+id+"  "+(t?new Date(t*1000).toISOString():"+"+s+"s")+"  "+k+"  "+v).join("\n")||"No events.";
+          }catch(e){toast(e.message);}
+        };
+        $("#journal").onclick=async()=>{
+          try{
+            const rows=demo?[[1,0,78,1336,75,198,100,55,90,100,0,0]]:(await api("journal")).rows;
+            $("#eventList").textContent=rows.length?"Seq,UTC,SOC,cV,dA,PV W,Load W,d°C,AC W,DC W,Alarms,Outputs\n"+rows.map(a=>a.join(",")).join("\n"):"No records. Check FRAM and wait one minute.";
+          }catch(e){toast(e.message);}
+        };
+        const publicConfig=()=>{
+          const {keySet,wifiKey,secret,admin,apKey,commandKey,clearSecret,clearKey,clearWifi,...clean}=C;
+          return clean;
+        };
+        $("#backup").onclick=()=>{
+          const a=document.createElement("a");
+          a.download="sunrail-config.json";
+          a.href=URL.createObjectURL(new Blob([JSON.stringify({sunrail:1,config:publicConfig()},null,2)],{type:"application/json"}));
+          a.click();setTimeout(()=>URL.revokeObjectURL(a.href),3000);
+        };
+        $("#restore").onchange=async e=>{
+          try {
+            const file=e.target.files[0];
+            if(!file || file.size>12000)throw Error();
+            const obj=JSON.parse(await file.text()),f=$("form"),edits=[];
+            if(obj.sunrail!==1 || !obj.config)throw Error();
+            function review(old,next,path=""){
+              if(!next || typeof next!=="object" || Array.isArray(next))throw Error();
+              for(const k of Object.keys(next)){
+                if(!Object.hasOwn(old,k) || typeof next[k]!==typeof old[k])throw Error();
+                const key=path+k, value=next[k];
+                if(typeof value==="object"){review(old[k],value,key+".");continue;}
+                if(value===old[k])continue;
+                const el=key.startsWith("plant.")?document.getElementById("p_"+key.slice(6).replace(".","_")):f.elements[k];
+                if(!el || el.disabled || el.type==="password")continue;
+                if(el.type==="checkbox" && ![0,1,true,false].includes(value))throw Error();
+                if(typeof value==="number" && !Number.isInteger(value))throw Error();
+                if(el.type==="time" && (value<0 || value>=1440))throw Error();
+                if(el.tagName==="SELECT" && !Array.from(el.options).some(o=>o.value===String(value)))throw Error();
+                edits.push([el,key,value]);
+              }
+            }
+            review(publicConfig(),obj.config);
+            if(!edits.length)return toast("Backup matches the saved settings.");
+            if(!confirm("Replace your unsaved edits with this backup for review?"))return;
+            settings();
+            for(const [,key,value] of edits){
+              const el=key.startsWith("plant.")?document.getElementById("p_"+key.slice(6).replace(".","_")):$("form").elements[key];
+              if(el.type==="checkbox")el.checked=!!value;
+              else el.value=el.type==="time"?hhmm(value):String(value);
+            }
+            $("form").elements.relayMode.onchange();
+            $("form").elements.offMinute.oninput();
+            $("#review").closest("details").open=true;
+            $("#review").textContent="Review before saving · "+edits.map(a=>a[1]).join(", ");
+          }catch{toast("Unsupported or invalid settings backup.");}
+        };
+      }
+      function plantActions(allow,issue){
+        if(!$("#plantStatus"))return;
+        $("#plantStatus").innerHTML=plantStatus();
+        const el=$("#plantActions");el.replaceChildren();
+        const button=(name,op,disabled=false)=>{
+          const btn=document.createElement("button");
+          btn.type="button";btn.textContent=name;btn.disabled=!allow || disabled;
+          btn.onclick=()=>issue(op,name);el.append(btn);
+        };
+        button("Acknowledge alarms","plant.ack");
+        if(C.plant.heater){
+          button("Heater OFF","heater.off");button("Heater Auto","heater.auto");
+          button("Reset trip","plant.reset",!data.plant?.trip);
+        }
+        for(const [i,k] of ["a","b"].entries())if(C.plant[k].first)
+          for(const mode of ["off","auto","hand"])
+            button("Aux "+(i+1)+" · "+mode,"aux"+(i+1)+"."+mode,mode==="hand"&&!data.plant?.permit);
+      }
       function outputUI() {
         const el = $("#outputControl");
         if (!el || flashing) return;
         const {b,d,control:c={}} = data, r = d.relay || {};
         const armed = demo || (d.maintenance && d.ap && !d.pending && c.challenge);
         const allow = armed && !offline && !sending && !saving && !c.busy;
+        plantActions(allow,issue);
         const fetOK = allow && b.ok && b.series === 4 && !b.protect && c.bms_write;
         const fetLabel = (bit) => b.ok ? b.fets & bit ? "On" : "Off" : "Unknown";
         const scheduleText = {
-          waiting_clock:"Waiting for NTP", manual_off:"Released · energize to arm",
+          waiting_load:"Waiting for low AC load",shed:"Low battery · manual start required",feedback_blocked:"Check inverter feedback",waiting_clock:"Waiting for time sync", manual_off:"Released · energize to arm",
           armed:"Armed for the next shutdown", quiet:"Quiet hours · restart pending",
           restart_cancelled:"Restart cancelled · manual start required",
           restart_blocked:"Restart blocked · check BMS and start manually"
@@ -1529,7 +1766,12 @@
           chargerUI();
           try {
             if (demo) {
-              if (op.startsWith("victron.limit.")) {
+              if (/^(plant|aux1|aux2|heater)\./.test(op)) {
+                if(op==="plant.reset")simTrip=false;
+                if(op==="plant.ack")simUnacked=0;
+                if(op.startsWith("heater."))simHeatOff=op.endsWith("off");
+                if(op.startsWith("aux"))simModes[+op[3]-1]=["auto","off","hand"].indexOf(op.split(".")[1]);
+              } else if (op.startsWith("victron.limit.")) {
                 demoLimit=Number(op.split(".")[2]);
                 simulatedResult="Simulated · maximum current verified.";
               } else if (op.startsWith("bms.")) {
@@ -1762,6 +2004,7 @@
         }
       }
       function settings() {
+        C.plant ??= plantDefaults();
         function field(label, key, max = 64, type = "text", min = 1) {
           let value = esc(C[key]),
             input =
@@ -1819,7 +2062,7 @@
           '<button id="setLimit">Write to Victron</button></div><p>' +
           (C.limitCap ? 'Ceiling '+C.limitCap+' A. Writes persist in charger flash. Use only for occasional changes.'
             : 'Locked. Set a ceiling in Command permissions to allow changes.') +
-          '</p></div><div id="outputControl"></div><form class="mt"><div class="box"><h2>Station & access</h2><div class="inputs">' +
+          '</p></div><div id="outputControl"></div>'+toolsUI()+'<form class="mt"><div class="box"><h2>Station & access</h2><div class="inputs">' +
           field("Station name", "name", 32) +
           field(
             "New admin password · 12+ characters",
@@ -1832,7 +2075,7 @@
           field("Wi-Fi SSID · 2.4 GHz", "ssid", 32) +
           field("Wi-Fi password", "wifiKey", 63, "password") +
           field("Clear stored Wi-Fi password", "clearWifi", 0, "checkbox") +
-          '<label>Temperature · applies immediately in this browser<select id="units"><option value="C">Celsius</option><option value="F">Fahrenheit</option></select></label></div><p>Use a trusted private network. This build uses HTTP and plain MQTT. Changing a password does not require entering the old value here.</p></div><div class="box mt"><h2>MQTT broker</h2><div class="inputs">' +
+          '<label>Temperature · applies immediately in this browser<select id="units"><option value="C">Celsius</option><option value="F">Fahrenheit</option></select></label></div><p>Use a trusted private network. HTTP is unencrypted. MQTT TLS is optional. Changing a password does not require entering the old value here.</p></div><div class="box mt"><h2>MQTT broker</h2><div class="inputs">' +
           field("Host or IPv4 · blank disables", "host", 80) +
           field("Port", "port", 65535, "number") +
           field("Username", "user", 64) +
@@ -1874,10 +2117,11 @@
           field("Allow MQTT inverter relay", "relayWrite",0,"checkbox") +
           field("Signing key · 32–64 printable ASCII, no spaces", "commandKey",64,"password") +
           field("Clear signing key","clearKey",0,"checkbox") +
-          '</div></div><div class="actions"><button class="primary" type="submit">' +
+          '</div></div>' + plantSettings() + '<div class="actions"><button class="primary" type="submit">' +
           (demo ? "Apply to demo" : "Save and restart") +
           '</button><button type="button" id="cancel">Discard changes</button></div></form><div id="fw" class="box mt"></div>';
         let f = $("form");
+        bindTools();
         function minutes(key) {
           const [h,m]=f.elements[key].value.split(":").map(Number);
           return h*60+m;
@@ -1962,6 +2206,14 @@
             return toast("Scheduling needs a maintained relay, BMS polling and Wi-Fi for NTP.");
           if (a.limitCap && !a.bms) return toast("Enable BMS polling or lock current changes with a zero ceiling.");
           a.sunday = a.sunday === "true";
+          a.plant=plantDefaults();
+          for(const el of f.querySelectorAll("[data-plant]")){
+            const [group,key]=el.dataset.plant.split(".");
+            const v=el.type==="checkbox"?+el.checked:+el.value;
+            if(key)a.plant[group][key]=v;else a.plant[group]=v;
+          }
+          const problem=checkPlant(a);
+          if(problem)return toast(problem);
           if (!/^[A-Za-z0-9-][A-Za-z0-9.-]*$/.test(a.ntp) || a.ntp.includes(".."))
             return toast("Enter an NTP hostname or IPv4 address without a port or URL.");
           if (a.relayMode && [a.vrx,a.vtx,a.brx,a.btx].includes(a.relayPin))
@@ -1992,7 +2244,7 @@
               "Admin and setup AP keys need 12 characters. Wi-Fi needs 8.",
             );
           if (!demo && Object.entries(a).every(([key, value]) =>
-              key in C ? value === C[key] : !value))
+              key==="plant" ? JSON.stringify(value)===JSON.stringify(C.plant) : key in C ? value === C[key] : !value))
             return toast("No device changes to save.");
           if (
             !demo &&
@@ -2041,6 +2293,7 @@
         $("#load").oninput = change;
       }
       let mock = {
+        plant:plantDefaults(),
         name: "Solar station",
         ssid: "",
         host: "broker.example",
@@ -2179,7 +2432,7 @@
               schedule_state:demoPending?"quiet":demoBlocked?"restart_blocked":demoRelay?"armed":"manual_off"},
             name: mock.name,
             node: "sunrail-demo",
-            version: "0.6.0",
+            version: "0.7.0",
             slot: "app0",
             slot_bytes: 1310720,
             image_bytes: 894976,
@@ -2215,6 +2468,7 @@
             ? { frames: 9876, bad: 0, timeouts: 18, age_ms: 12400 }
             : { frames: 0, bad: 0, timeouts: 0 };
         }
+        if(index>=1800)frame.plant=previewPlant(frame);
         frame.energy = demoEnergy(frame.v, frame.b.ok && frame.v.ok, index);
         return frame;
       }
@@ -2234,6 +2488,7 @@
                 ...rest
               } = body;
               clearTimeout(pulseTimer); demoBlocked=demoPending=demoRelay=false; outputMessage = "";
+              simHeatOff=simTrip=false;simModes=[0,0];simUnacked=lastMask=0;
               mock = rest;
               data = fixture(count());
               C = rest;
@@ -2341,7 +2596,7 @@
         $("#side").innerHTML =
           "<b>" +
           esc(d.node || "Sunrail") +
-          "</b><br>ESP32-WROOM · v0.6.0<br>" +
+          "</b><br>ESP32-WROOM · v0.7.0<br>" +
           dot(!offline && v.ok) +
           (demo
             ? "Simulation"
@@ -2485,7 +2740,7 @@
               {
                 demo,
                 captured: new Date().toISOString(),
-                v: data.v, b: data.b, d: data.d, energy: data.energy,
+                v: data.v, b: data.b, d: data.d, energy: data.energy, plant:data.plant,
                 registers: page === 3 ? R : undefined,
               },
               null,

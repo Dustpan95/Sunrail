@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en"><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Sunrail · Station</title>
+<style>
+body{margin:4vh auto;padding:0 5%;max-width:1120px;background:#f1f5f7;color:#173342;font:16px/1.5 system-ui}
+header,section{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap}
+article{border-radius:14px;background:white;padding:20px;box-shadow:0 3px 14px #132c3810}
+strong{font-size:1.8rem;display:block;font-variant-numeric:tabular-nums}
+small,a{color:#246966}main{display:grid;grid-template-columns:repeat(auto-fit,minmax(175px,1fr));gap:12px}
+h1{letter-spacing:-1px}h2{font-size:1rem}aside{margin:14px 0 24px;border-radius:14px;background:#143847;color:white;padding:20px}
+details{margin:20px 0}summary{cursor:pointer}table{width:100%}td{border-bottom:1px solid #cad7dd;padding:6px}
+</style>
+<header><h1>Sunrail <small> / Station</small></h1><span id="link">Connecting…</span></header>
+<aside><section><div>Next solar harvest<strong id="forecast">—</strong></div><div id="model">Awaiting forecast</div></section></aside>
+<main></main><details open><summary>All live measurements</summary><table></table></details>
+<section><a href="/history">Last 24 hours · JSON</a><a href="https://open-meteo.com/">Weather data by Open-Meteo</a></section>
+<script>
+const $=s=>document.querySelector(s), metrics={pv_w:["Solar","W"],soc:["Battery","%"],dc_load_w:["DC load","W"],to_reserve_h:["To reserve","h"],to_full_h:["To full","h"],cold_c:["Coldest probe","°C"],eff_pct:["Inverter","%"],alarm:["Alarm mask",""]};
+function show({live,forecast}){
+  $("#link").textContent=Object.values(live).every(v=>v==null)?"Waiting for fresh data":"Live · "+new Date().toLocaleTimeString();
+  $("#forecast").textContent=forecast.kwh==null?"Unavailable":forecast.kwh+" kWh";
+  $("#model").textContent=forecast.date?forecast.date+" · "+forecast.learning_days+" historical days":"Forecast disabled or unavailable";
+  $("main").replaceChildren();$("table").replaceChildren();
+  for(const [key,[name,unit]] of Object.entries(metrics)){
+    const tile=document.createElement("article"),n=document.createElement("strong");
+    tile.textContent=name;n.textContent=live[key]==null?"—":live[key]+" "+unit;
+    tile.append(n);$("main").append(tile);
+  }
+  for(const [k,v] of Object.entries(live)){
+    const row=$("table").insertRow();row.insertCell().textContent=k;row.insertCell().textContent=v??"—";
+  }
+}
+function openStream(){
+  const ws=new WebSocket("ws://"+location.host+"/ws");
+  ws.onmessage=e=>show(JSON.parse(e.data));
+  ws.onclose=()=>{show({live:{},forecast:{}});$("#link").textContent="Disconnected";setTimeout(openStream,3000)};
+}
+openStream();
+</script></html>

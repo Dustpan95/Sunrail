@@ -54,6 +54,11 @@ def stage(root):
     notices.mkdir()
     for lib in ("ArduinoJson", "PubSubClient"):
         shutil.copyfile(Path(".pio/libdeps/esp32dev")/lib/"LICENSE.txt", notices/(lib+".txt"))
+    for library in Path(".pio/libdeps/esp32dev").iterdir():
+        if library.is_dir():
+            for notice in library.iterdir():
+                if notice.is_file() and notice.name.lower().startswith(("license", "copying")):
+                    shutil.copyfile(notice, notices/(library.name+"-"+notice.name))
     for license_name in ("LGPL-2.1", "Apache-2.0"):
         shutil.copyfile(Path("/usr/share/common-licenses")/license_name, notices/(license_name+".txt"))
     print((out/"BUILD.txt").read_text(), (out/"SHA256SUMS").read_text(), sep="")
