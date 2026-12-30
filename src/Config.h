@@ -5,6 +5,7 @@
 #include "Energy.h"
 #include "BuildProfile.h"
 #include "PlantConfig.h"
+#include "StationIPv4.h"
 #include <memory>
 #include <new>
 // Keep the USB and UART0 consoles separate from the VE.Direct port.
@@ -19,6 +20,7 @@ inline decltype(Serial) &localConsole() { return Serial; }
 #endif
 struct Config {
   PlantConfig plant;
+  sunrail::StationIPv4 lan;
   char name[33] = "Solar station", ssid[33] = "", wifiKey[64] = "",
        host[81] = "", user[65] = "", secret[97] = "", topic[81] = "solar",
        admin[65] = "", apKey[64] = "";
@@ -62,7 +64,9 @@ struct Config {
   int relayPin = 25, relayMode = 0, pulseMs = 500;
   char commandKey[65] = {};
   bool outputsChanged(const Config &old) const {
-    return !plant.same(old.plant) ||
+    // A gateway or resolver change can redirect an enabled broker connection.
+    return ((remote || plant.tls || schedule || plant.outputs() || plant.modbus) && !lan.same(old.lan)) ||
+      !plant.same(old.plant) ||
       ((plant.outputs() || plant.modbus || plant.tls || plant.shed || plant.feedback) &&
        (bms!=old.bms || brx!=old.brx || btx!=old.btx || vrx!=old.vrx || vtx!=old.vtx ||
         strcmp(ssid,old.ssid) || strcmp(host,old.host) || port!=old.port)) ||
@@ -87,6 +91,7 @@ struct Config {
     if(!privateFields) o["profile"]=sunrail::Profile;
     o["name"] = name;
     o["ssid"] = ssid;
+    if (!privateFields || lan.fixed()) lan.write(o);
     o["host"] = host;
     o["user"] = user;
     o["topic"] = topic;
@@ -149,7 +154,10 @@ struct Config {
       strlcpy(out, s, N);
     return true;
   }
-  bool read(JsonObject o) {
+  bool read(JsonObject o, const char **networkError=nullptr) {
+    auto error=lan.read(o);
+    if (networkError) *networkError=error;
+    if (error) return false;
     if (o.containsKey("profile") && (!o["profile"].is<const char *>() ||
         strcmp(o["profile"].as<const char *>(), sunrail::Profile))) return false;
     if (!field(o, "name", name) || !field(o, "ssid", ssid) ||
@@ -158,6 +166,10 @@ struct Config {
         !field(o, "apKey", apKey, true) || !field(o, "admin", admin, true) ||
         !field(o, "secret", secret, true))
       return false;
+    if (lan.fixed() && !*ssid) {
+      if (networkError) *networkError="Set a Wi-Fi SSID for Static IPv4.";
+      return false;
+    }
     for (auto k : {"clearSecret", "clearWifi"})
       if (o.containsKey(k) && !o[k].is<bool>())
         return false;

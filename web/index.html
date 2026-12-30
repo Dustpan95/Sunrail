@@ -1427,7 +1427,9 @@
           (d.heltec && !d.wired ? link("JBD Bluetooth · "+esc(d.ble_state),d.jbd) : d.bms_enabled ? link("JBD · UART1", d.jbd) : '<div class="box"><h2>JBD · UART1</h2><p class="mt">Polling disabled in Settings.</p></div>') +
           '</div><div class="grid"><div class="box"><h2>Gateway</h2>' +
           (d.mesh ? line("Mesh · queued / refused",esc(d.mesh)+" · "+d.mesh_queued+" / "+d.mesh_refused) : "") +
-          line("IP address", esc(d.ip)) +
+          line(d.wifi?"LAN address":"Setup address", esc(d.ip)) +
+          line("Wi-Fi addressing", d.ipError?"Apply failed":d.ipMode==="static"?"Static IPv4":"DHCP") +
+          (d.wifi && d.mask ? line("Subnet mask",esc(d.mask))+line("Gateway",esc(d.gateway))+line("DNS",esc(d.dns)) : "") +
           line("Wi-Fi signal", fmt(d.rssi, 0) + " dBm") +
           line("Uptime", fmt(d.uptime / 3600, 2) + " h") +
           line("Largest free block", fmt(d.largest_block / 1024, 1) + " KiB") +
@@ -2108,6 +2110,55 @@
         } catch(err) { toast(err.message); }
         finally { button.disabled=false; button.textContent="Scan for BMS"; }
       }
+      function ipFields(field) {
+        return '<div class="box mt"><h2>Wi-Fi addressing</h2>' +
+          (data.d.ipError ? '<p class="notice warn">Could not apply the saved IPv4 settings. Correct them or choose DHCP.</p>' : '') +
+          '<div class="inputs"><label>Address assignment<select name="ipMode"><option value="dhcp">Automatic (DHCP)</option><option value="static">Static IPv4</option></select></label>' +
+          '<p>'+(data.d.wifi ? 'Current LAN address · '+esc(data.d.ip) : 'LAN disconnected')+
+          '<br>Setup AP · 192.168.4.1</p></div>' +
+          '<div id="ipFields" hidden><div class="inputs">' +
+          field("IPv4 address","lanIp",15)+field("Subnet mask","lanMask",15)+
+          field("Default gateway","lanGateway",15)+field("Primary DNS","lanDns",15)+
+          field("Secondary DNS · optional","lanDns2",15)+'</div>' +
+          '<p>Choose an unused LAN address outside your DHCP pool. Use dotted decimal for the mask. For recovery, hold BOOT for three seconds after startup, then join the setup network.</p></div></div>';
+      }
+      function bindIp(f) {
+        const mode=f.elements.ipMode, group=f.querySelector("#ipFields");
+        mode.value=C.ipMode || "dhcp";
+        const live=data.d.wifi ? data.d : {};
+        // Suggest the current network settings, never claim a DHCP lease as static.
+        if (mode.value==="dhcp") {
+          for(const [key,value] of Object.entries({lanMask:live.mask || "255.255.255.0",
+            lanGateway:live.gateway,lanDns:live.dns,lanDns2:live.dns2})) {
+            if (value && value!=="0.0.0.0") f.elements[key].value=value;
+          }
+        }
+        mode.onchange=()=>{
+          group.hidden=mode.value!=="static";
+          for(const el of group.querySelectorAll("input")) el.disabled=group.hidden;
+        };
+        mode.onchange();
+      }
+      function checkIp(a) {
+        if(a.ipMode==="dhcp")return;
+        if(!demo && !a.ssid)return "Enter the Wi-Fi SSID for Static IPv4.";
+        function parse(s) {
+          const parts=s.split(".");
+          if(parts.length!==4 || parts.some(p=>!/^(0|[1-9][0-9]{0,2})$/.test(p) || +p>255))return NaN;
+          return parts.reduce((v,p)=>v*256+Number(p),0);
+        }
+        const host=v=>Number.isInteger(v) && (v>>>24)>0 && (v>>>24)!==127 && (v>>>24)<224;
+        const ip=parse(a.lanIp), mask=parse(a.lanMask), gw=parse(a.lanGateway);
+        const bits=(~mask)>>>0, net=(ip & mask)>>>0, last=net+bits;
+        if(!host(ip) || a.lanIp==="192.168.4.1")return "Choose a unicast IPv4 address other than the setup IP.";
+        if(!Number.isInteger(mask) || mask<0xff000000 || bits<3 || (bits & (bits+1)))
+          return "Use a contiguous subnet mask from /8 to /30.";
+        if(ip===net || ip===last)return "Choose a usable host address in this subnet.";
+        if(!host(gw) || gw===ip || gw<=net || gw>=last)return "Gateway must be a different host on the same subnet.";
+        const resolver=v=>host(v) && v!==ip && v!==net && v!==last;
+        if(!resolver(parse(a.lanDns)) || (a.lanDns2 && (!resolver(parse(a.lanDns2)) || a.lanDns2===a.lanDns)))
+          return "Enter a DNS server and optionally a different secondary DNS server.";
+      }
       function heltecSettings(field,station,energy) {
         view.innerHTML='<div class="box"><h2>Heltec V3 · Read-only</h2>'+
           '<p>VE.Direct HEX uses GPIO 4 RX and GPIO 5 TX. Use an isolated 5 V to 3.3 V interface. Keep the battery UART disconnected. Equipment commands, outputs and OTA are unavailable.</p></div>'+
@@ -2123,6 +2174,7 @@
           station+'<p>Telemetry only. Use a trusted broker on a private network.</p></div>'+energy+
           '<div class="actions"><button class="primary" type="submit">Save and restart</button><button id="cancel" type="button">Discard changes</button></div></form>';
         const f=$("form");
+        bindIp(f);
         f.elements.bleType.value=String(C.bleType);
         f.elements.timeZone.value=String(C.timeZone);
         f.elements.sunday.value=String(C.sunday);
@@ -2139,6 +2191,8 @@
           e.preventDefault();
           if(offline || saving) return;
           const a=Object.fromEntries(new FormData(f));
+          const ipError=checkIp(a);
+          if(ipError)return toast(ipError);
           for(const k of ["bleType","port","period","inverterEfficiency","timeZone"]) a[k]=Number(a[k]);
           for(const k of ["clearWifi","clearSecret","bms","inputs"]) a[k]=f.elements[k].checked;
           a.sunday=a.sunday==="true";
@@ -2221,7 +2275,9 @@
           field("Wi-Fi SSID · 2.4 GHz", "ssid", 32) +
           field("Wi-Fi password", "wifiKey", 63, "password") +
           field("Clear stored Wi-Fi password", "clearWifi", 0, "checkbox") +
-          '<label>Temperature · applies immediately in this browser<select id="units"><option value="C">Celsius</option><option value="F">Fahrenheit</option></select></label></div><p>Use a trusted private network. HTTP is unencrypted. MQTT TLS is optional. Changing a password does not require entering the old value here.</p></div><div class="box mt"><h2>MQTT broker</h2><div class="inputs">' +
+          '<label>Temperature · applies immediately in this browser<select id="units"><option value="C">Celsius</option><option value="F">Fahrenheit</option></select></label></div><p>Use a trusted private network. HTTP is unencrypted. MQTT TLS is optional. Changing a password does not require entering the old value here.</p></div>' +
+          ipFields(field) +
+          '<div class="box mt"><h2>MQTT broker</h2><div class="inputs">' +
           field("Host or IPv4 · blank disables", "host", 80) +
           field("Port", "port", 65535, "number") +
           field("Username", "user", 64) +
@@ -2280,6 +2336,7 @@
           (demo ? "Apply to demo" : "Save and restart") +
           '</button><button type="button" id="cancel">Discard changes</button></div></form>'+'<div id="fw" class="box mt"></div>';
         let f = $("form");
+        bindIp(f);
         bindTools();
         if(C.wired)$("#journal")?.remove();
         if(C.profile==="esp32-wroom-full"){
@@ -2378,6 +2435,8 @@
           let a = Object.fromEntries(new FormData(f));
           if(C.profile)a.profile=C.profile;
           if (demo) a.ssid = f.elements.ssid.value;
+          const ipError=checkIp(a);
+          if(ipError)return toast(ipError);
           for (let k of ["port", "period", "timeZone", "inverterEfficiency", "vrx", "vtx", "brx", "btx", "relayMode", "relayPin", "pulseMs","restartSoc","limitCap"])
             a[k] = +a[k];
           for (let k of ["bms", "clearSecret", "clearWifi","bmsWrite","remote","veWrite","relayWrite","relayLow","clearKey","schedule"])
@@ -2435,6 +2494,7 @@
           if (
             !demo &&
             !confirm(
+              a.ipMode==="static" ? "Save and restart? Reconnect on your LAN at http://"+a.lanIp+"/" :
               "Save settings and restart the gateway? The IP address may change.",
             )
           )
@@ -2624,7 +2684,8 @@
             slot: "app0",
             slot_bytes: 1310720,
             image_bytes: 894976,
-            ip: "192.0.2.50",
+            ip: mock.ipMode==="static" ? mock.lanIp : "192.0.2.50",
+            ipMode: mock.ipMode || "dhcp",
             wifi: true,
             rssi: -57,
             mqtt: !!mock.host,

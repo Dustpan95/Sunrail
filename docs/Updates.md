@@ -7,7 +7,22 @@ Check the profile and flash size in [the build matrix](../README.md). Use USB fo
 1. Open a 115200 baud serial monitor during first boot. Save the printed setup key and separate admin password. The SSID starts with `sunrail-`. If you miss the keys, send `RESET-LOGIN` followed by a newline. This rotates both keys and keeps the network and MQTT settings.
 2. Join that Wi-Fi network and stay connected if the phone reports no internet. If the captive portal does not appear or cannot prompt for a login, open **http://192.168.4.1/** in a normal browser. Log in as **admin**.
 3. In Settings, scan for a 2.4 GHz network or type the exact SSID. Enter its password. For the same destination, blank password fields preserve old values. When changing SSID or broker address or port, re-enter the corresponding password or explicitly clear it. Use the clear checkbox when switching to an open network. Change the setup or admin key if desired. Save and restart.
-4. Return to your LAN. Find the device through the router's DHCP leases, the serial monitor or the printed .local address. The device retries an unsuccessful AP start every five seconds. The setup AP shuts off after connection. It reopens with the same key after 45 seconds offline. An ordinary fallback never unlocks updates.
+4. Return to your LAN. For DHCP, find the device through the router's leases, the serial monitor or the printed .local address. For Static IPv4, use the address you entered. The device retries an unsuccessful AP start every five seconds. The setup AP shuts off after connection. It reopens with the same key after 45 seconds offline. An ordinary fallback never unlocks updates.
+
+## Wi-Fi addressing
+
+**Automatic (DHCP)** is the default. The update reads older settings without rewriting them or changing passwords. A DHCP reservation on your DHCP server also works in automatic mode.
+
+1. Open **Settings → Wi-Fi addressing** and select **Static IPv4**. Use the SSID of your LAN. When already online, the form suggests the current mask, gateway and DNS. It leaves the address for you to choose. Setup mode alone cannot discover your home network settings.
+2. Choose an unused address outside the DHCP pool. For example, on a test LAN with router 10.20.6.1, mask 255.255.254.0 and DNS 10.20.6.16, a free address such as 10.20.7.42 could work. Use your actual network values. A local resolver such as Pi-hole can be primary DNS. Leave secondary DNS blank if all DNS requests should go through the primary.
+3. Save and restart. If existing control or TLS settings require the maintenance network for a routing change, open it with BOOT first. Rejoin your normal Wi-Fi and open the new address. Check **Diagnostics** for the active address, gateway and DNS. Verify MQTT and clock synchronization.
+4. To switch back, select **Automatic (DHCP)** and save. The restart drops the manual address and uses DHCP again.
+
+Both the browser and device reject malformed addresses, masks outside /8 through /30, network and broadcast addresses, a gateway outside the station subnet, and the setup AP address as the station IP. Validation cannot detect an address in use by another host or an unreachable router. Wi-Fi association alone does not prove LAN connectivity.
+
+If the Wi-Fi stack rejects the configuration, the setup AP starts. If a valid but incorrect address makes the dashboard unreachable, hold BOOT for three seconds after startup and release it. Join the device's setup Wi-Fi, browse to **http://192.168.4.1/** and correct the settings or return to DHCP. The setup address stays fixed. Avoid holding BOOT during reset.
+
+For authenticated clients using the existing configuration API, GET /api/config returns `ipMode` as `dhcp` or `static`. Include the rest of the normal settings in a POST. Static mode requires `lanIp`, `lanMask`, `lanGateway` and `lanDns` as strings, with an optional `lanDns2`. Send `ipMode` set to `dhcp` without the static fields to clear them. Omitting all six fields leaves the saved mode unchanged. Blank password fields preserve credentials for unchanged destinations.
 
 ### Preserving settings
 
@@ -32,7 +47,7 @@ Temperature units change immediately and are stored per browser origin when stor
 
 ## Bench acceptance
 
-Each WROOM slot is 1,310,720 bytes at 0x10000 or 0x150000 on 4 MiB flash. Heltec V3 slots are 3,342,336 bytes each at 0x10000 and 0x340000 on 8 MiB flash. The packaging tool checks both application slots, NVS, the OTA selector, the ESP chip ID, profile, flash boundary and embedded image digest. The receiver strips the 48-byte envelope. OTA changes only the application, including the dashboard.
+Each classic WROOM slot is 1,310,720 bytes at 0x10000 or 0x150000 on 4 MiB flash. Heltec V3 and C6 Victron slots are 3,342,336 bytes each at 0x10000 and 0x340000 on 8 MiB flash. The packaging tool checks both application slots, NVS, the OTA selector, the ESP chip ID, profile, flash boundary and embedded image digest. The receiver strips the 48-byte envelope. OTA changes only the application, including the dashboard.
 
 Automatic rollback depends on bootloader support. For a pending image the application requests confirmation after 20 seconds once its service loop runs, Wi-Fi or setup AP is available, free heap exceeds 30,000 bytes and MQTT task allocation has no reported failure. It requests rollback if still pending after 120 seconds. This check does not verify sensor accuracy or broker connectivity.
 

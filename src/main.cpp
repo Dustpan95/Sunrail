@@ -38,7 +38,7 @@ heltec::Contacts inputs;
 Acquisition bus;
 Config cfg;
 EnergyStore energyStore;
-bool configReady = false;
+bool configReady = false, stationReady = false;
 WebServer http(80);
 String node;
 uint32_t rebootAt = 0;
@@ -216,6 +216,14 @@ void diag(JsonObject o) {
   o["ip"] = WiFi.isConnected() ? WiFi.localIP().toString()
                                : WiFi.softAPIP().toString();
   o["wifi"] = WiFi.isConnected();
+  o["ipMode"] = cfg.lan.fixed() ? "static" : "dhcp";
+  o["ipError"] = *cfg.ssid && !stationReady;
+  if (WiFi.isConnected()) {
+    o["mask"] = WiFi.subnetMask().toString();
+    o["gateway"] = WiFi.gatewayIP().toString();
+    o["dns"] = WiFi.dnsIP(0).toString();
+    o["dns2"] = WiFi.dnsIP(1).toString();
+  }
   o["ap"] = ap;
   o["maintenance"] = maintenance;
   o["ota_open"] = canUpload();
@@ -612,9 +620,11 @@ void setupWeb() {
     }
     DynamicJsonDocument d(8192);
     Config next = cfg;
+    const char *networkError=nullptr;
     if (http.arg("plain").length() > 3800 ||
         deserializeJson(d, http.arg("plain")) ||
-        !next.read(d.as<JsonObject>())) {
+        !next.read(d.as<JsonObject>(), &networkError)) {
+      if (networkError) { http.send(400,"text/plain",networkError); return; }
       http.send(400, "text/plain",
 #ifdef SUNRAIL_WIRED
                 "Check fixed wiring, signed command settings and BMS/temperature interlocks.");
@@ -650,7 +660,9 @@ void setupWeb() {
       return;
     }
     releaseAccessories();
-    http.send(200, "text/plain", "Saved. Rebooting. Check USB for the new IP.");
+    if (next.lan.fixed())
+      http.send(200,"text/plain",String("Saved. After restart, open http://")+next.lan.ip+"/ on your LAN.");
+    else http.send(200, "text/plain", "Saved. Rebooting. Check USB for the new IP.");
     rebootAt = millis();
   });
   http.on("/api/rescan", HTTP_POST, [] {
@@ -699,6 +711,12 @@ void restartGateway() {
   if (cfg.bms && !ota.pending) energyStore.save(bus.energy, uptimeMs(), true);
   ESP.restart();
 }
+void startStation() {
+  // Configuration failure must not silently fall back to a DHCP lease.
+  stationReady = *cfg.ssid && cfg.lan.apply<IPAddress>(WiFi);
+  if (stationReady) WiFi.begin(cfg.ssid, cfg.wifiKey);
+  else if (*cfg.ssid) localConsole().println("Failed to apply IPv4 settings. Opening setup AP.");
+}
 void network() {
   static sunrail::Provisioning wifi;
   button();
@@ -711,11 +729,11 @@ void network() {
       maintenance = false;
       gate.challenge = 0;
       WiFi.setAutoReconnect(true);
-      WiFi.begin(cfg.ssid, cfg.wifiKey);
+      startStation();
     } else restartGateway();
     return;
   }
-  const auto action = wifi.step(millis(), *cfg.ssid, WiFi.isConnected(), ap,
+  const auto action = wifi.step(millis(), stationReady, WiFi.isConnected(), ap,
                                 maintenance);
   if (action.lost)
     MDNS.end();
@@ -779,7 +797,7 @@ void setup() {
 #endif
   if (*cfg.ssid) {
     WiFi.setHostname(node.c_str());
-    WiFi.begin(cfg.ssid, cfg.wifiKey);
+    startStation();
   }
   bus.identifyBms = cfg.bms;
   trust.load();

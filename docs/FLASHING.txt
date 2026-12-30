@@ -1,4 +1,4 @@
-Sunrail 0.8.0-rc2 | Field hardware unverified
+Sunrail 0.8.0-rc3 | Field hardware unverified
 
 Choose the exact board and profile in README.md. Back up existing firmware
 and settings before changing anything. Disconnect loads and field wiring.

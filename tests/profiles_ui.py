@@ -14,6 +14,7 @@ with sync_playwright() as pw:
         c6=chip==13
         full=not name.endswith("victron")
         pins=(4,5,6,7) if wired else (20,21,-1,-1) if c6 else (16,17,26,27)
+        stored={}
         page=br.new_page(viewport={"width":390,"height":810})
         errors,saves,posts=[],[],[]
         page.on("pageerror",lambda err: errors.append(str(err)))
@@ -34,6 +35,7 @@ with sync_playwright() as pw:
                            port=1883,period=5,timeZone=0,sunday=True,limitCap=0,relayPin=47 if wired else -1 if c6 else 25,
                            relayMode=0,relayLow=wired,pulseMs=500,offMinute=60,onMinute=240,restartSoc=25,
                            ntp="clock.example",inverterEfficiency=90,ssid="",host="",user="")
+                reply.update(stored)
             if path=="live":
                 reply=dict(d=dict(**base,ap=True,maintenance=True,ve={},jbd={},relay={},node="fixture",bms_enabled=full,
                                   ota_open=True,slot_bytes=size,ota_target=tag.decode()),v={},b={},energy={},
@@ -74,6 +76,32 @@ with sync_playwright() as pw:
             assert not posts
             page.select_option("[name=vtx]","22")
             pins=(21,22,-1,-1)
+        assert page.input_value("[name=ipMode]")=="dhcp"
+        assert not page.is_visible("#ipFields")
+        page.select_option("[name=ipMode]","static")
+        assert page.is_visible("#ipFields") and page.input_value("[name=lanMask]")=="255.255.255.0"
+        lan=dict(ipMode="static",lanIp="10.20.7.42",lanMask="255.255.254.0",
+                 lanGateway="10.20.6.1",lanDns="10.20.6.16",lanDns2="10.20.6.17")
+        page.fill("[name=ssid]","Test station")
+        for key in list(lan)[1:]:
+            page.fill(f"[name={key}]",lan[key])
+        assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
+        if c6:
+            for key,value,reason in [
+                ("lanMask","255.0.255.0","contiguous"),
+                ("lanIp","10.20.7.255","usable host"),
+                ("lanIp","192.168.4.1","setup IP"),
+                ("lanIp","10.20.7.000","unicast"),
+                ("lanGateway","10.20.8.1","same subnet"),
+                ("lanDns","10.20.07.1","DNS server"),
+                ("lanDns2","10.20.6.16","DNS server")]:
+                page.fill(f"[name={key}]",value)
+                page.click("form [type=submit]")
+                assert reason in page.inner_text("#toast") and not posts,(key,value,posts,errors)
+                page.fill(f"[name={key}]",lan[key])
+            page.select_option("[name=ipMode]","dhcp")
+            assert not page.is_visible("#ipFields")
+            page.select_option("[name=ipMode]","static")
         page.fill("[name=name]","Station")
         page.click("form [type=submit]")
         page.wait_for_timeout(300)
@@ -83,6 +111,17 @@ with sync_playwright() as pw:
         assert [obj[k] for k in ("vrx","vtx","brx","btx")]==list(pins)
         assert not any(obj[k] for k in ("bmsWrite","veWrite","remote","relayMode","relayWrite","limitCap"))
         assert not obj["plant"]["heater"] and not obj["plant"]["probes"]
-        print("Passed settings save, controls and all foreign OTA rejections",name)
+        assert all(obj[key]==value for key,value in lan.items())
+        # Simulate a reboot with the saved settings, then go back to DHCP.
+        stored.update(lan,ssid="Test station")
+        page.reload()
+        page.wait_for_selector("#ipFields")
+        assert all(page.input_value(f"[name={k}]")==v for k,v in lan.items())
+        page.select_option("[name=ipMode]","dhcp")
+        page.click("form [type=submit]")
+        page.wait_for_timeout(300)
+        assert not errors and len(saves)==2 and saves[1]["ipMode"]=="dhcp",(posts,errors,page.inner_text("#toast"))
+        assert not set(list(lan)[1:]).intersection(saves[1])
+        print("Passed static IPv4, DHCP restore, controls and foreign OTA rejections",name)
         page.close()
     br.close()

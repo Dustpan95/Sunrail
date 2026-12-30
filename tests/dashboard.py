@@ -264,6 +264,8 @@ with sync_playwright() as pw:
     p.close()
     print("Passed isolated Pages preview and scenario changes")
 
+    # The device serializes its effective DHCP mode even for old NVS records.
+    config["ipMode"]="dhcp"
     # The embedded HTML should land on Settings when connected to the setup AP.
     live["control"] = {"status":"No requests", "battery_ok": True}
     live["d"].update(ap=True, ota_open=False, slot="ota_0", slot_bytes=1310720)
@@ -349,6 +351,7 @@ with sync_playwright() as pw:
     p.click("[type=submit]")
     p.wait_for_function("document.querySelector('#toast').textContent.includes('Verified')")
     assert p.input_value("[name=wifiKey]") == ""
+    assert posted["config"]["ipMode"]=="dhcp" and "lanIp" not in posted["config"]
     assert posted["config"]["inverterEfficiency"] == 92
     assert posted["config"]["ntp"] == "192.0.2.8" and posted["config"]["sunday"] is True
     assert posted["config"]["ssid"] == "Bench <test>" and not errors, errors

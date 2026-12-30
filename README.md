@@ -1,6 +1,6 @@
 # Sunrail
 
-**0.8.0-rc2** · One PlatformIO project for four solar gateway configurations. Each build embeds the dashboard, Wi-Fi setup, configurable NTP, MQTT, diagnostics and an OTA receiver. This release candidate has been compiled and tested in simulation. Physical commissioning remains open.
+**0.8.0-rc3** · One PlatformIO project for four solar gateway configurations. Each build embeds the dashboard, Wi-Fi setup, configurable NTP, MQTT, diagnostics and an OTA receiver. This release candidate has been compiled and tested in simulation. Physical commissioning remains open.
 
 [Windows and ESP32 backup](WINDOWS.md) · [Pin maps](#hardware) · [Validation](VERIFICATION.md) · [Simulated dashboard on main](https://dustpan95.github.io/Sunrail/)
 
@@ -68,6 +68,10 @@ GPIO numbers are from the MCU perspective. RX receives the equipment's TX throug
 **Open switch inhibits heat.** A maintained SPST closure to controller ground permits automatic demand after checks. It never forces heat on. This is a software input. Use independent overtemperature protection and an appropriate physical disconnect. A fresh configuration starts with outputs disabled. Saved automatic rules can resume after reboot. Verify relay polarity and released levels through reset with the load disconnected. The inverter remote pinout remains unverified.
 
 [WROOM parts and wiring](docs/Build.md) · [WROOM automation](docs/Automation.md) · [Heltec wiring and commissioning](docs/Heltec-Wired.md) · [Telemetry](docs/Telemetry.md) · [Optional Linux services](docs/Integrations.md)
+
+## Give Sunrail a fixed address
+
+Under **Settings → Wi-Fi addressing**, select **Static IPv4**. Enter the LAN IP, dotted-decimal subnet mask, gateway and primary DNS. Secondary DNS is optional. Save and restart, then connect to the new IP on your LAN. Existing devices stay on DHCP until you opt in. If you lose access, hold BOOT for three seconds **after startup**, release it and reconnect to the setup Wi-Fi at **http://192.168.4.1/**. See [addressing and recovery](docs/Updates.md#wi-fi-addressing).
 
 ## First boot and updates
 
