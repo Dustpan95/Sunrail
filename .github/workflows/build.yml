@@ -55,4 +55,4 @@ jobs:
           python-version: '3.12'
       - run: pip install playwright
       - run: python -m playwright install --with-deps chromium
-      - run: python tools/demo.py && python tests/dashboard.py
+      - run: python tools/demo.py && python tests/dashboard.py && python tests/heltec_ui.py

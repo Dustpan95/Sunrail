@@ -11,7 +11,21 @@ struct Config {
   char name[33] = "Solar station", ssid[33] = "", wifiKey[64] = "",
        host[81] = "", user[65] = "", secret[97] = "", topic[81] = "solar",
        admin[65] = "", apKey[64] = "";
-  int port = 1883, period = 5, vrx = 16, vtx = 17, brx = 26, btx = 27;
+  int port = 1883, period = 5;
+#ifdef SUNRAIL_HELTEC
+  int vrx = 4, vtx = 5, brx = -1, btx = -1;
+  char bleMac[18] = {};
+  int bleType = 0;
+  Config() { bms=false; plant.oled=1; }
+  static bool validMac(const char *m) {
+    if(strlen(m)!=17 || !strcmp(m,"00:00:00:00:00:00") || !strcasecmp(m,"ff:ff:ff:ff:ff:ff")) return false;
+    for(unsigned i=0;i<17;++i)
+      if(i%3==2 ? m[i]!=':' : !isxdigit((unsigned char)m[i])) return false;
+    return true;
+  }
+#else
+  int vrx = 16, vtx = 17, brx = 26, btx = 27;
+#endif
   bool bms = true, remote = false, veWrite = false, bmsWrite = false;
   bool relayWrite = false, relayLow = false;
   int inverterEfficiency = 90, timeZone = 0;
@@ -64,6 +78,11 @@ struct Config {
     o["brx"] = brx;
     o["btx"] = btx;
     o["bms"] = bms;
+#ifdef SUNRAIL_HELTEC
+    o["heltec"] = true;
+    o["bleMac"] = bleMac;
+    o["bleType"] = bleType;
+#endif
     o["remote"] = remote;
     o["veWrite"] = veWrite;
     o["bmsWrite"] = bmsWrite;
@@ -169,6 +188,16 @@ struct Config {
        (plant.loadGuard && !schedule) ||
        (plant.shed && schedule && restartSoc<=plant.reserve) ||
        (plant.auxRemote && !remote) || (plant.tls && !*host))return false;
+#ifdef SUNRAIL_HELTEC
+    // This board has no equipment write path and no wired BMS connector.
+    if (!field(o,"bleMac",bleMac) || !o["bleType"].is<int>()) return false;
+    bleType = o["bleType"];
+    if ((bleType!=0 && bleType!=1) || ((bms || *bleMac) && !validMac(bleMac)) ||
+        vrx!=4 || vtx!=5 || brx!=-1 || btx!=-1 || remote || relayMode || schedule ||
+        relayWrite || bmsWrite || veWrite || limitCap || *commandKey ||
+        plant.outputs() || plant.feedback || plant.probes || plant.meters ||
+        plant.modbus || plant.rtc || plant.fram || plant.shed) return false;
+#else
     int pins[] = {vrx, vtx, brx, btx, relayPin};
     for (int i = 0; i < 5; i++) {
       bool safe = false;
@@ -183,6 +212,7 @@ struct Config {
         if (pins[i] == pins[j])
           return false;
     }
+#endif
     return *name && *topic && *topic != '/' &&
            topic[strlen(topic) - 1] != '/' && !strpbrk(topic, "+# ") &&
            !strpbrk(host, " /:") && port > 0 && port < 65536 && period >= 1 &&

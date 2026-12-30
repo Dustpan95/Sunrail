@@ -131,7 +131,14 @@ struct BoardIO {
     if(p.feedback)pinMode(39,INPUT);
     for(int i=0;i<p.probes;++i)probes[i].port.begin(i?19:18);
     if(p.i2c()){
+#ifdef SUNRAIL_HELTEC
+      pinMode(36,OUTPUT); digitalWrite(36,LOW); // Vext, active low
+      pinMode(21,OUTPUT); digitalWrite(21,LOW); delay(10);
+      digitalWrite(21,HIGH); delay(30);
+      Wire.begin(17,18);
+#else
       Wire.begin(21,22);
+#endif
       Wire.setTimeOut(15);
       if(p.rtc && rtc.begin()){
         r.rtcOK=true;
@@ -185,7 +192,15 @@ struct BoardIO {
       if(bus.bmsOK())screen.printf("SOC %u%%  %.2f V\nPack %+.1f A\n",bus.pack.soc,bus.pack.v,bus.pack.a);
       else screen.println("BMS offline");
       if(bus.fresh(1))screen.printf("PV %.0f W\n",bus.samples[1].value);
+#ifdef SUNRAIL_HELTEC
+      if(bus.fresh(0))screen.printf("PV %.2f V\\n",bus.samples[0].value);
+      if(bus.bmsOK()) {
+        screen.printf("Protection %04X\\n",bus.pack.protect);
+        for(int i=0;i<bus.pack.ntc && i<2;++i)screen.printf("NTC%d %.1f C\\n",i+1,bus.pack.temps[i]);
+      }
+#else
       screen.printf("Heat %s\nAux %d %d  Relay %d\nAlarm %04X",r.heatReason,r.aux[0].on,r.aux[1].on,r.active.load(),r.alarms);
+#endif
       screen.display();
     }
   }

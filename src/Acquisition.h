@@ -183,8 +183,16 @@ struct Acquisition {
     energy.report(o, flowReading(flow) ? &flow : nullptr);
   }
   void tick(bool bmsEnabled, bool armed = false) {
+#ifdef SUNRAIL_HELTEC
+    // A separate BLE task owns the JBD transport. Never issue a SET here,
+    // even when a command is queued by mistake.
+    armed = false;
+    (void)bmsEnabled;
+    fet.valid(uptimeMs(),false);
+#else
     fet.valid(uptimeMs(), armed && bmsEnabled);
     tickBattery(bmsEnabled, millis());
+#endif
     control.valid(uptimeMs(), armed);
     while (Serial2.available()) {
       int r = decoder.feed(Serial2.read());
@@ -211,6 +219,7 @@ struct Acquisition {
     }
     if (!waiting && now - sent >= 70) {
       sent = now;
+#ifndef SUNRAIL_HELTEC
       if (control.busy()) {
         char buf[12];
         auto request = control.request(uptimeMs(), armed && veOK(),
@@ -222,6 +231,7 @@ struct Acquisition {
         }
         return;
       }
+#endif
       waiting = nextId();
       if (waiting == 1)
         Serial2.print(":154\n");

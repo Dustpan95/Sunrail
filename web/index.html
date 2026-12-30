@@ -1359,6 +1359,7 @@
         let checks = [];
         if (!v.ok)
           checks.push(
+            d.heltec ? "Check 19200 8N1, shifter power and VE.Direct normal serial mode. Heltec RX is GPIO4 and TX is GPIO5." :
             "VE.Direct is missing required readings. Verify 19200 8N1, RX/TX direction, both isolator supplies and normal serial mode in VictronConnect.",
           );
         if (v.error)
@@ -1371,6 +1372,7 @@
           );
         if (d.bms_enabled && !b.ok)
           checks.push(
+            d.heltec ? "Close other BMS apps. Check the selected BLE address and type, the module and pack wake state." :
             "No current JBD status. Verify 9600 8N1, connector pinout, BMS wake state and 3.3 V compatibility.",
           );
         if (b.protect)
@@ -1404,7 +1406,7 @@
               "All enabled connections are responding.</p>") +
           '</div><div class="grid">' +
           link("VE.Direct · UART2", d.ve) +
-          (d.bms_enabled ? link("JBD · UART1", d.jbd) : '<div class="box"><h2>JBD · UART1</h2><p class="mt">Polling disabled in Settings.</p></div>') +
+          (d.heltec ? link("JBD Bluetooth · "+esc(d.ble_state),d.jbd) : d.bms_enabled ? link("JBD · UART1", d.jbd) : '<div class="box"><h2>JBD · UART1</h2><p class="mt">Polling disabled in Settings.</p></div>') +
           '</div><div class="grid"><div class="box"><h2>Gateway</h2>' +
           line("IP address", esc(d.ip)) +
           line("Wi-Fi signal", fmt(d.rssi, 0) + " dBm") +
@@ -2028,6 +2030,76 @@
           btn.textContent = "Scan Wi-Fi";
         }
       }
+      async function findBms(f) {
+        const button = $("#findBms"), list = $("#bmsList");
+        button.disabled = true;
+        button.textContent = "Scanning…";
+        list.replaceChildren(new Option("Choose your JBD module", ""));
+        try {
+          for (let i=0; i<18; i++) {
+            const result = JSON.parse(await api("ble",{start:i===0}));
+            if (result.devices) {
+              for (const dev of result.devices)
+                list.add(new Option(dev.address+" · "+dev.rssi+" dBm",dev.address+"|"+dev.type));
+              list.hidden = list.length < 2;
+              if(list.hidden) toast("No FF00 modules found. Close the phone app or enter the address manually.");
+              list.onchange = () => {
+                if (!list.value) return;
+                [f.elements.bleMac.value,f.elements.bleType.value]=list.value.split("|");
+                f.elements.bms.checked=true;
+              };
+              return;
+            }
+            await new Promise(done=>setTimeout(done,500));
+          }
+          toast("Bluetooth scan timed out.");
+        } catch(err) { toast(err.message); }
+        finally { button.disabled=false; button.textContent="Scan for BMS"; }
+      }
+      function heltecSettings(field,station,energy) {
+        view.innerHTML='<div class="box"><h2>Heltec V3 · Read-only</h2>'+
+          '<p>VE.Direct HEX uses GPIO 4 RX and GPIO 5 TX. Use a verified 5 V to 3.3 V interface. Keep the battery UART disconnected. Equipment commands, outputs and OTA are unavailable.</p></div>'+
+          '<form class="mt"><div class="box"><h2>JBD Bluetooth</h2>'+
+          '<p>Join the setup AP and close the phone app before scanning. Select only your own module. To change modules, disable polling and save first.</p>'+
+          '<div class="actions"><button id="findBms" type="button">Scan for BMS</button><select id="bmsList" aria-label="Nearby BMS modules" hidden></select></div><div class="inputs">'+
+          field("Bluetooth address","bleMac",17)+
+          '<label>Address type<select name="bleType"><option value="0">Public</option><option value="1">Random</option></select></label>'+
+          field("Enable BMS polling","bms",0,"checkbox")+'</div></div>'+
+          station+'<p>Telemetry only. Use a trusted broker on a private network.</p></div>'+energy+
+          '<div class="actions"><button class="primary" type="submit">Save and restart</button><button id="cancel" type="button">Discard changes</button></div></form>';
+        const f=$("form");
+        f.elements.bleType.value=String(C.bleType);
+        f.elements.timeZone.value=String(C.timeZone);
+        f.elements.sunday.value=String(C.sunday);
+        $("#units").value=units;
+        $("#units").onchange=e=>{
+          units=e.target.value;
+          try { localStorage.setItem("sunrail.units",units); } catch {}
+        };
+        $("#discover").onclick=networks;
+        $("#findBms").disabled=C.bms || !data.d.ap;
+        $("#findBms").onclick=()=>findBms(f);
+        $("#cancel").onclick=settings;
+        f.onsubmit=async e=>{
+          e.preventDefault();
+          if(offline || saving) return;
+          const a=Object.fromEntries(new FormData(f));
+          for(const k of ["bleType","port","period","inverterEfficiency","timeZone"]) a[k]=Number(a[k]);
+          for(const k of ["clearWifi","clearSecret","bms"]) a[k]=f.elements[k].checked;
+          a.sunday=a.sunday==="true";
+          Object.assign(a,{vrx:4,vtx:5,brx:-1,btx:-1});
+          if((a.bms || a.bleMac) && !/^([0-9a-f]{2}:){5}[0-9a-f]{2}$/i.test(a.bleMac))
+            return toast("Select your BMS or enter its Bluetooth address.");
+          saving=true;
+          const button=f.querySelector("[type=submit]");
+          button.disabled=true;
+          try {
+            toast(await api("config",a));
+            for(const input of f.querySelectorAll("[type=password]"))input.value="";
+            setTimeout(()=>location.reload(),6500);
+          } catch(err) { saving=false;button.disabled=false;toast(err.message); }
+        };
+      }
       function settings() {
         C.plant ??= plantDefaults();
         function field(label, key, max = 64, type = "text", min = 1) {
@@ -2080,14 +2152,7 @@
             "</label>"
           );
         }
-        view.innerHTML =
-          '<div id="chargerControl" class="box"></div>' +
-          '<div class="box mt"><h2>Maximum charge current</h2><p id="actualLimit"></p>' +
-          '<div class="actions"><label>New limit · A<input id="amps" type="number" min="1" max="'+(C.limitCap || 0)+'" placeholder="Whole amps"></label>' +
-          '<button id="setLimit">Write to Victron</button></div><p>' +
-          (C.limitCap ? 'Ceiling '+C.limitCap+' A. Writes persist in charger flash. Use only for occasional changes.'
-            : 'Locked. Set a ceiling in Command permissions to allow changes.') +
-          '</p></div><div id="outputControl"></div>'+toolsUI()+'<form class="mt"><div class="box"><h2>Station & access</h2><div class="inputs">' +
+        const stationFields = '<div class="box"><h2>Station & access</h2><div class="inputs">' +
           field("Station name", "name", 32) +
           field(
             "New admin password · 12+ characters",
@@ -2108,20 +2173,32 @@
           field("Base topic", "topic", 80) +
           field("Publish interval · seconds", "period", 300, "number") +
           field("Clear stored broker password", "clearSecret", 0, "checkbox") +
-          '</div><p>Publishes to <code id="sample"></code> and sibling topics. Signed commands are optional. Use an isolated broker and per-device permissions.</p></div><div class="box mt"><h2>Serial connections</h2><p class="mt">Select four distinct ESP32 GPIOs. Match the wiring before saving. Serial settings do not change battery or charger limits.</p><div class="inputs">' +
-          field("VE.Direct RX · 19200", "vrx", 0, "pin") +
-          field("VE.Direct TX", "vtx", 0, "pin") +
-          field("JBD RX · 9600", "brx", 0, "pin") +
-          field("JBD TX", "btx", 0, "pin") +
-          field("Enable BMS polling", "bms", 0, "checkbox") +
-          '</div></div><div class="box mt"><h2>Energy estimates</h2><div class="inputs">' +
+          '</div>';
+        const energyFields = '<div class="box mt"><h2>Energy estimates</h2><div class="inputs">' +
           field("Inverter efficiency · %", "inverterEfficiency", 100, "number") +
           field("NTP server · hostname or IPv4", "ntp", 127) +
           '<label>Time zone<select name="timeZone">' +
           zoneNames.map((z,i) => '<option value="'+i+'">'+z+'</option>').join("") +
           '</select></label><label>Start of week<select name="sunday"><option value="true">Sunday at midnight</option><option value="false">Monday at midnight</option></select></label>' +
           '</div><p>Use a local time server for offline networks. Changing time zone starts new totals. Changing week start resets the week only.</p>' +
-          '<p>Enter 1–100% for new AC estimates. This assumes the inverter is the only DC load. No remote or relay is required. DC totals and earlier readings stay unchanged.</p></div>' +
+          '<p>Enter 1–100% for new AC estimates. This assumes the inverter is the only DC load. No remote or relay is required. DC totals and earlier readings stay unchanged.</p></div>';
+        if(C.heltec && !demo) return heltecSettings(field,
+          stationFields.replace("MQTT TLS is optional. ",""),energyFields);
+        view.innerHTML =
+          '<div id="chargerControl" class="box"></div>' +
+          '<div class="box mt"><h2>Maximum charge current</h2><p id="actualLimit"></p>' +
+          '<div class="actions"><label>New limit · A<input id="amps" type="number" min="1" max="'+(C.limitCap || 0)+'" placeholder="Whole amps"></label>' +
+          '<button id="setLimit">Write to Victron</button></div><p>' +
+          (C.limitCap ? 'Ceiling '+C.limitCap+' A. Writes persist in charger flash. Use only for occasional changes.'
+            : 'Locked. Set a ceiling in Command permissions to allow changes.') +
+          '</p></div><div id="outputControl"></div>'+toolsUI()+'<form class="mt">' + stationFields +
+          '<p>Publishes to <code id="sample"></code> and sibling topics. Signed commands are optional. Use an isolated broker and per-device permissions.</p></div><div class="box mt"><h2>Serial connections</h2><p class="mt">Select four distinct ESP32 GPIOs. Match the wiring before saving. Serial settings do not change battery or charger limits.</p><div class="inputs">' +
+          field("VE.Direct RX · 19200", "vrx", 0, "pin") +
+          field("VE.Direct TX", "vtx", 0, "pin") +
+          field("JBD RX · 9600", "brx", 0, "pin") +
+          field("JBD TX", "btx", 0, "pin") +
+          field("Enable BMS polling", "bms", 0, "checkbox") +
+          '</div></div>' + energyFields +
           '<div class="box mt"><h2>Inverter relay</h2><p class="mt">Only use a documented dry-contact input with an isolated driver. Output starts released. Save to apply wiring changes.</p><div class="inputs">' +
           '<label>Contact mode<select name="relayMode"><option value="0">Disabled</option><option value="1">Maintained · hold</option><option value="2">Momentary · pulse</option></select></label>' +
           field("Relay GPIO", "relayPin", 0, "pin") +
@@ -2623,7 +2700,7 @@
         $("#side").innerHTML =
           "<b>" +
           esc(d.node || "Sunrail") +
-          "</b><br>ESP32-WROOM · v0.7.2-bench<br>" +
+          (d.heltec ? "</b><br>Heltec V3 · Monitor<br>" : "</b><br>ESP32-WROOM · v0.7.2-bench<br>") +
           dot(!offline && v.ok) +
           (demo
             ? "Simulation"
@@ -2634,7 +2711,7 @@
                 : "Waiting for MPPT");
         let msg =
           d.maintenance && !offline
-            ? "Maintenance network active. Release BOOT. See Firmware & updates in Settings."
+            ? (d.heltec ? "Setup network active. Release BOOT. Use Settings to select a BMS." : "Maintenance network active. Release BOOT. See Firmware & updates in Settings.")
             : offline
               ? "Gateway unreachable. Live values are hidden."
               : d.ap

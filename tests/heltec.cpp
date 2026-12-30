@@ -1,0 +1,87 @@
+#include "Acquisition.h"
+#include "Config.h"
+#include "heltec/Battery.h"
+#include <cassert>
+#include <iostream>
+#include <vector>
+using Bytes=std::vector<uint8_t>;
+Bytes reply(uint8_t cmd,int n,bool four=true){
+  Bytes b(7+n,0);
+  b[0]=0xdd;b[1]=cmd;b[3]=n;
+  if(cmd==3) {
+    b[4]=5;b[5]=0x1e;b[6]=255;b[7]=56;
+    b[21]=32;b[23]=73;b[24]=2;b[25]=four?4:8;b[26]=2;
+    b[27]=10;b[28]=161;b[29]=11;b[30]=7;
+  } else for(int i=0;i<n;i+=2){b[4+i]=12;b[5+i]=200+i;}
+  uint16_t sum=0;for(int i=2;i<n+4;i++)sum-=b[i];
+  b[4+n]=sum>>8;b[5+n]=sum;b[6+n]=0x77;
+  return b;
+}
+int main(){
+  Config cfg;
+  assert(cfg.load() && !cfg.bms && cfg.vrx==4 && cfg.vtx==5 && cfg.plant.oled);
+  DynamicJsonDocument doc(8192);
+  cfg.write(doc.to<JsonObject>());
+  assert(doc["heltec"]==true && !doc.containsKey("admin") && !doc.containsKey("apKey"));
+  doc["bms"]=true;
+  auto ok=[&]{Config test=cfg;return test.read(doc.as<JsonObject>());};
+  assert(!ok());
+  for(auto m:{"00:00:00:00:00:00","zz:00:00:00:00:01","ff:ff:ff:ff:ff:ff","00:00"}) {
+    doc["bleMac"]=m;assert(!ok());
+  }
+  doc["bleMac"]="02:00:00:00:00:01";doc["bleType"]=1;
+  assert(ok());
+  doc["bleType"]=2;assert(!ok());doc["bleType"]=0;
+  for(auto key:{"remote","bmsWrite","veWrite","relayWrite"}){
+    doc[key]=true;assert(!ok());doc[key]=false;
+  }
+  for(auto key:{"vrx","vtx","brx","btx","relayMode","limitCap"}){
+    int prev=doc[key];doc[key]=1;assert(!ok());doc[key]=prev;
+  }
+  for(auto key:{"heater","probes","meters","fram","rtc","modbus"}){
+    doc["plant"][key]=1;assert(!ok());doc["plant"][key]=0;
+  }
+  assert(ok());
+  Config newcfg=cfg;
+  assert(newcfg.read(doc.as<JsonObject>()) && newcfg.store());
+  Config restored;
+  assert(restored.load() && restored.bms && !strcmp(restored.bleMac,"02:00:00:00:00:01"));
+  Acquisition bus;
+  using namespace heltec;
+  Receiver r;
+  auto status=reply(3,27),cells=reply(4,8);
+  const Read a(false),b(true);
+  assert(!memcmp(a.bytes,"\xdd\xa5\x03\0\xff\xfd\x77",7));
+  assert(!memcmp(b.bytes,"\xdd\xa5\x04\0\xff\xfc\x77",7));
+  clockMs=0xfffffff0ull;
+  for(size_t i=1;i<status.size();++i){
+    r.arm(a,clockMs);
+    assert(!r.feed(status.data(),i,clockMs));
+    clockMs+=40;
+    assert(r.feed(status.data()+i,status.size()-i,clockMs));
+  }
+  r.arm(b,clockMs);
+  assert(!r.feed(status.data(),status.size(),clockMs));
+  for(auto byte:cells)r.feed(&byte,1,clockMs);
+  r.sample.apply(bus);
+  assert(bus.bmsOK() && bus.pack.soc==73 && bus.pack.a==-2 && bus.pack.protect==32);
+  assert(bus.pack.temps[0]==-1 && bus.pack.count==4 && bus.pack.mv[0]==3272);
+  auto corrupt=status;corrupt[8]++;
+  for(auto bad:{corrupt,reply(3,27,false),reply(4,10)}){
+    r.arm(bad[1]==4?b:a,clockMs);
+    assert(!r.feed(bad.data(),bad.size(),clockMs));
+    assert(r.expire(clockMs+1400));
+    assert(!r.feed(status.data(),status.size(),clockMs+1500));
+  }
+  r.arm(a,clockMs);assert(!r.feed(status.data(),status.size(),clockMs-3));
+  clockMs+=6001;assert(!bus.bmsOK());
+  r.reset();r.sample.apply(bus);assert(!bus.lastBasic && !bus.cellsAt && !bus.pack.v);
+  for(int i=0;i<5000;i++){
+    clockMs+=500;
+    bus.tick(true,true);
+    assert(Serial1.sent.empty());
+    auto s=Serial2.sent;
+    assert(s.empty() || s==":154\n" || s==":451\n" || s.substr(0,2)==":7");
+  }
+  std::cout<<"Heltec read-only config, fragmented BLE frames, expiry, disconnect, rollover and Victron polling passed.\n";
+}
