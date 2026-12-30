@@ -1139,7 +1139,7 @@
         $("#dynamic").innerHTML = section;
         $("#energy").innerHTML = energyView(v,d,data.energy);
         if(!$("#automationSummary"))view.insertAdjacentHTML("beforeend",'<div class="box mt" id="automationSummary"></div>');
-        $("#automationSummary").innerHTML=d.heltec ? inputPanel(d.inputs) : plantStatus();
+        $("#automationSummary").innerHTML=d.heltec && !d.wired ? inputPanel(d.inputs) : plantStatus();
         $("#cells").innerHTML = cellBox(b);
         $("#range").value = range;
         $("#metric").value = metric;
@@ -1372,7 +1372,7 @@
           );
         if (d.bms_enabled && !b.ok)
           checks.push(
-            d.heltec ? "Close other BMS apps. Check the selected BLE address and type, the module and pack wake state." :
+            d.wired ? "Check JBD TX to RX6, RX to TX7 through the second isolator. Verify its two supplies and disconnect the Bluetooth adapter." : d.heltec ? "Close other BMS apps. Check the selected BLE address and type, the module and pack wake state." :
             "No current JBD status. Verify 9600 8N1, connector pinout, BMS wake state and 3.3 V compatibility.",
           );
         if (b.protect)
@@ -1406,7 +1406,7 @@
               "All enabled connections are responding.</p>") +
           '</div><div class="grid">' +
           link("VE.Direct · UART2", d.ve) +
-          (d.heltec ? link("JBD Bluetooth · "+esc(d.ble_state),d.jbd) : d.bms_enabled ? link("JBD · UART1", d.jbd) : '<div class="box"><h2>JBD · UART1</h2><p class="mt">Polling disabled in Settings.</p></div>') +
+          (d.heltec && !d.wired ? link("JBD Bluetooth · "+esc(d.ble_state),d.jbd) : d.bms_enabled ? link("JBD · UART1", d.jbd) : '<div class="box"><h2>JBD · UART1</h2><p class="mt">Polling disabled in Settings.</p></div>') +
           '</div><div class="grid"><div class="box"><h2>Gateway</h2>' +
           (d.mesh ? line("Mesh · queued / refused",esc(d.mesh)+" · "+d.mesh_queued+" / "+d.mesh_refused) : "") +
           line("IP address", esc(d.ip)) +
@@ -1522,18 +1522,22 @@
         if(offline || !x)return '<p>Automation data unavailable.</p>';
         const f=(v,u,n=1)=>v==null?"—":fmt(v,n)+" "+u;
         const row=(k,v)=>line(k,esc(v));
-        const channel=(a)=>["Auto","Off","Hand"][a.mode]+" · "+(a.on?"ON":"OFF")+" · "+(a.demand?"rule true":"rule false");
+        const channel=(a={})=>["Auto","Off","Hand"][a.mode]+" · "+(a.on?"ON":"OFF")+" · "+(a.demand?"rule true":"rule false");
         return '<div class="row"><h2>Automation</h2>'+tag(x.alarm?"Alarm":"Monitoring",!!x.alarm)+'</div>'+
           (x.alarm || x.unacked?'<p class="notice warn">Active · '+alarmList(x.alarm)+'<br>First out · '+alarmList(x.first)+'<br>Unacknowledged · '+alarmList(x.unacked)+'</p>':"")+
-          '<div class="inputs"><div>'+row("Battery heater",x.heat_state)+
+          '<div class="inputs"><div>'+(data.d.wired ? row("Case switch · GPIO41",x.heat_switch?"Closed · enabled":"Open · inhibited")+
+            row("K1 · Inverter request",data.d.relay?.contact?"Energized":"Released")+
+            row("K2 · Heater output",x.heater?"ON":"OFF"):"")+
+          row("Battery heater",x.heat_state==="switch_open"?"Switch open":x.heat_state)+
           row("Heater supply",x.heater_permit?"Permitted":"Blocked")+
           (x.charge_cold_only?row("JBD · 0x0020","Charge too cold · "+(x.heater_permit?"supply permitted":"heat inhibited")):"")+
           row("Selected range",f(x.cold_c,"°C")+" / "+f(x.hot_c,"°C"))+
-          row("External 1 / 2",f(x.probe1_c,"°C")+" / "+f(x.probe2_c,"°C"))+row("Aux 1",channel(x.aux1))+row("Aux 2",channel(x.aux2))+
-          row("Inverter feedback",x.inverter_on==null?"Unknown":x.inverter_on?"Running":"Off")+'</div><div>'+
+          row("External 1 / 2",f(x.probe1_c,"°C")+" / "+f(x.probe2_c,"°C"))+(data.d.wired ? row("Probe 1 ROM",x.probe1_id||"—")+row("Probe 2 ROM",x.probe2_id||"—"):"")+
+          row("Aux 1",channel(x.aux1))+row("Aux 2",channel(x.aux2))+
+          (data.d.wired?"":row("Inverter feedback",x.inverter_on==null?"Unknown":x.inverter_on?"Running":"Off"))+'</div><div>'+
           row("Time to reserve",f(x.to_reserve_h,"h"))+row("Time to full",f(x.to_full_h,"h"))+
-          row("AC / DC meters",f(x.ac_w,"W")+" / "+f(x.dc_w,"W"))+row("Measured efficiency",f(x.eff_pct,"%"))+
-          row("Idle / est. saved",f(x.idle_wh,"Wh")+" / "+f(x.saved_est_wh,"Wh"))+
+          (data.d.wired?"":row("AC / DC meters",f(x.ac_w,"W")+" / "+f(x.dc_w,"W"))+row("Measured efficiency",f(x.eff_pct,"%"))+
+          row("Idle / est. saved",f(x.idle_wh,"Wh")+" / "+f(x.saved_est_wh,"Wh")))+
           row("Capacity vs. rated",f(x.capacity_pct,"%"))+row("Last load step",f(x.sag_mohm,"mΩ",2))+
           row("Discharge / cycles",f(x.discharged_ah,"Ah")+" / "+f(x.equiv_cycles,"",3))+'</div></div>'+
           '<p>Estimates use recent net current. Energy and equivalent cycles here cover this boot. Capacity uses the BMS report. Clock · '+esc(data.d.clock_source || "demo")+
@@ -1543,6 +1547,8 @@
         "Pack ≥ V","Pack ≤ V","Metered AC ≥ W","Metered AC ≤ W"];
       function plantSettings(){
         function field(k,label,range){
+          if(C.wired && ["feedback","meters","acScale","dcScale","idleW","loadGuard","loadW","quietSec","rtc","fram","modbus","ackRegister"].includes(k))return "";
+          if(C.wired && range===conditions)range=conditions.slice(0,9);
           const v=k.includes(".")?C.plant[k[0]][k.slice(2)]:C.plant[k];
           const id=' data-plant="'+k+'" id="p_'+k.replace(".","_")+'"';
           if(!range)return '<label class="flex"><input type="checkbox"'+id+(v?" checked":"")+'>'+label+'</label>';
@@ -1561,22 +1567,24 @@
             f("second","Second comparison",conditions)+f("other","Second threshold",[-10000,10000])+f("band","Deadband · each input’s units",[0,500])+
             f("onDelay","ON delay · s",[0,3600])+f("offDelay","OFF delay · s",[0,3600])+f("minRun","Minimum ON · s",[0,3600])+f("minRest","Minimum OFF · s",[0,3600]));
         }
-        return group("Battery heater · GPIO32","Fit a separate thermostat, thermal fuse and suitable power driver. Use probes attached to the cells. If one NTC measures the BMS board, identify the pack NTC before selecting it. The other NTC remains telemetry only. Missing selected sensors block heat. Both groups must be valid even in OR mode. Temperatures here are always °C. Cold-charge recovery requires charge OFF, discharge ON and no other protection flags. The thermostat still controls demand.",
+        return group(C.wired?"K2 · Battery heater · GPIO48":"Battery heater · GPIO32",
+          (C.wired?"Open the GPIO41 case switch to block heating. Closing it permits Auto only. Externally power both sensors. Probe IDs sort by ROM. Check their positions after changing sensors. ":"")+"Fit a separate thermostat, thermal fuse and suitable power driver. Use probes attached to the cells. If one NTC measures the BMS board, identify the pack NTC before selecting it. The other NTC remains telemetry only. Missing selected sensors block heat. Both groups must be valid even in OR mode. Temperatures here are always °C. Cold-charge recovery requires charge OFF, discharge ON and no other protection flags. The thermostat still controls demand.",
           field("heater","Temperature demand",["Disabled","BMS only","External only","BMS OR external","BMS AND external"])+
           field("heatCold","Allow heat during JBD charge under-temperature only (0x0020)")+
-          field("probes","DS18B20 inputs",["None","GPIO18","GPIO18 and GPIO19"])+field("ntcs","Group size · first N probes in group mode",[1,16])+
+          field("probes","DS18B20 inputs",C.wired?["None","One on GPIO2","Two on GPIO2"]:["None","GPIO18","GPIO18 and GPIO19"])+
+          (C.wired?field("ambient","Probe 2 ambient only · exclude from control"):"")+field("ntcs","Group size · first N probes in group mode",[1,16])+
           field("packNtc","BMS cell temperature source",["Group · first N probes","NTC 1 only · requires two probes","NTC 2 only · requires two probes"])+
           field("heatOn","Start at or below · °C",[-25,18])+field("heatOff","Stop at or above · °C",[-24,20])+field("highTrip","High trip · °C",[1,30])+
           field("deltaTrip","Spread trip · °C",[1,25])+field("heatMinutes","Maximum heating · min",[1,120]),true)+
-          group("Load management & metering","The reserve blocks all three new outputs. Shedding also releases a maintained inverter contact and requires manual rearming. Meters use isolated 0.5–2.5 V transducers.",
+          group(C.wired?"Battery reserve":"Load management & metering",C.wired?"Reserve inhibits heater and auxiliary relays. Inverter shedding requires a maintained contact.":"The reserve blocks all three new outputs. Shedding also releases a maintained inverter contact and requires manual rearming. Meters use isolated 0.5–2.5 V transducers.",
           field("reserve","Reserve SOC · %",[1,95])+field("ratedAh","Nameplate Ah · 0 unknown",[0,5000])+
           field("feedback","Run feedback · GPIO39")+field("meters","AC / DC meters · GPIO34 / 35")+
           field("acScale","AC full scale · W",[50,10000])+field("dcScale","DC full scale · W",[50,10000])+
           field("idleW","Idle estimate · W",[0,100])+field("shed","Shed inverter at reserve")+
           field("shedDelay","Low SOC delay · s",[1,600])+field("loadGuard","Wait for low AC load before shutdown")+
           field("loadW","Idle threshold · W",[1,500])+field("quietSec","Continuous low load · s",[5,3600]))+
-          rule("a",33)+rule("b",23)+
-          group("Alarms, logging & connections","I²C uses GPIO21 and GPIO22. Use dedicated blank FRAM. Modbus has no authentication. Only enable on a trusted control network. MQTT TLS requires a CA and valid clock.",
+          rule("a",C.wired?39:33)+rule("b",C.wired?42:23)+
+          group("Alarms, logging & connections",C.wired?"Onboard OLED. MQTT TLS requires a trusted CA and valid clock.":"I²C uses GPIO21 and GPIO22. Use dedicated blank FRAM. Modbus has no authentication. Only enable on a trusted control network. MQTT TLS requires a CA and valid clock.",
           field("lowAlarm","Low SOC alarm · %",[1,99])+field("alarmBand","SOC deadband · %",[1,15])+field("spreadAlarm","Cell spread · mV",[5,1000])+
           field("alarmDelay","SOC / spread delay · s",[0,600])+field("handSec","Timed Hand · s",[5,600])+
           field("rtc","DS3231 clock")+field("oled","SSD1306 display")+field("fram","32 KiB FRAM minute log")+field("tls","Verify MQTT broker with TLS")+
@@ -1600,6 +1608,7 @@
             if(c>=9 && !p.meters)return "Enable AC metering for that comparison.";
           }
         }
+        if(C.wired) return p.ambient && p.probes!==2?"Select two probes for ambient mode.":null;
         const pins=[p.heater?32:0,p.a.first?33:0,p.b.first?23:0,p.probes?18:0,p.probes===2?19:0];
         if(p.rtc || p.oled || p.fram)pins.push(21,22);
         for(const pin of [a.vrx,a.vtx,a.brx,a.btx,a.relayMode?a.relayPin:-1])
@@ -1730,6 +1739,7 @@
           restart_blocked:"Restart blocked · check BMS and start manually"
         };
         const setLimit = $("#setLimit");
+        if(!C.wired){
         setLimit.disabled = !(allow && C.limitCap && data.v.ok && b.ok &&
           c.battery_ok && b.series===4 && !data.v.error);
         $("#actualLimit").textContent = data.v.ok && data.v.limit_a!=null
@@ -1740,14 +1750,15 @@
             return toast("Choose a whole amp value up to the commissioned ceiling.");
           issue("victron.limit."+amps,"Store "+amps+" A as the maximum charge current");
         };
-        el.innerHTML = '<div class="box mt"><div class="row"><h2>Battery switches</h2>' +
+        }
+        el.innerHTML = (C.wired?"":'<div class="box mt"><div class="row"><h2>Battery switches</h2>' +
           tag(demo ? "Simulation" : fetOK ? "Maintenance" : "Locked", !fetOK) + '</div>' +
           line("JBD identity", esc(b.model || "Awaiting identification")) +
           line("Charge FET",fetLabel(1)) + line("Discharge FET",fetLabel(2)) +
           '<div class="actions"><button id="chargeFet"></button><button id="dischargeFet"></button></div>' +
           '<p class="mt">Set both FETs together. Charge only disconnects discharge loads, possibly including this gateway.</p>' +
           '<div class="actions" id="profiles"></div>' +
-          '<p class="mt">' + esc(c.bms_status || "") + '</p></div>' +
+          '<p class="mt">' + esc(c.bms_status || "") + '</p></div>') +
           '<div class="box mt"><div class="row"><h2>Inverter remote</h2>' +
           tag(["Disabled","Maintained","Momentary"][r.mode] || "Unavailable", !r.ready) + '</div>' +
           line("Relay output", r.ready ? r.contact ? "Energized" : "Released" : "Unavailable") +
@@ -1756,6 +1767,7 @@
           '<p>Inverter power is unconfirmed. A pulse may toggle either way.</p><div class="actions" id="relayActions"></div>' +
           '<p role="status" class="mt" id="relayResult"></p></div>';
         $("#relayResult").textContent = outputMessage;
+        if(!C.wired){
         for (const [key,bit] of [["charge",1],["discharge",2]]) {
           const btn = $("#"+key+"Fet"), on = !!(b.fets & bit);
           btn.textContent = (on ? "Disable " : "Enable ") + key + " FET";
@@ -1786,6 +1798,7 @@
             outputMessage="Simulated schedule transition.";
             data=fixture(count()); update();
           };
+        }
         }
         for (const op of r.mode===2 ? ["pulse"] : r.mode===1 ? ["on","off"] : []) {
           const btn = document.createElement("button");
@@ -2121,7 +2134,7 @@
                 ? '<select name="' +
                   key +
                   '">' +
-                  pins
+                  (C.wired?[C[key]]:pins)
                     .map(
                       (p) =>
                         "<option " +
@@ -2194,17 +2207,18 @@
           '</select></label><label>Start of week<select name="sunday"><option value="true">Sunday at midnight</option><option value="false">Monday at midnight</option></select></label>' +
           '</div><p>Use a local time server for offline networks. Changing time zone starts new totals. Changing week start resets the week only.</p>' +
           '<p>Enter 1–100% for new AC estimates. This assumes the inverter is the only DC load. No remote or relay is required. DC totals and earlier readings stay unchanged.</p></div>';
-        if(C.heltec && !demo) return heltecSettings(field,
+        if(C.heltec && !C.wired && !demo) return heltecSettings(field,
           stationFields.replace("MQTT TLS is optional. ",""),energyFields);
         view.innerHTML =
+          (C.wired?'<div class="box"><h2>Heltec V3 · Wired</h2><p>Both serial links are read-only. Hold BOOT for 3 seconds after startup, release it and join the maintenance AP to commission relays. K1 controls only a verified remote contact. K2 needs the case switch closed. K3 and K4 use the auxiliary rules.</p></div>':
           '<div id="chargerControl" class="box"></div>' +
           '<div class="box mt"><h2>Maximum charge current</h2><p id="actualLimit"></p>' +
           '<div class="actions"><label>New limit · A<input id="amps" type="number" min="1" max="'+(C.limitCap || 0)+'" placeholder="Whole amps"></label>' +
           '<button id="setLimit">Write to Victron</button></div><p>' +
           (C.limitCap ? 'Ceiling '+C.limitCap+' A. Writes persist in charger flash. Use only for occasional changes.'
             : 'Locked. Set a ceiling in Command permissions to allow changes.') +
-          '</p></div><div id="outputControl"></div>'+toolsUI()+'<form class="mt">' + stationFields +
-          '<p>Publishes to <code id="sample"></code> and sibling topics. Signed commands are optional. Use an isolated broker and per-device permissions.</p></div><div class="box mt"><h2>Serial connections</h2><p class="mt">Select four distinct ESP32 GPIOs. Match the wiring before saving. Serial settings do not change battery or charger limits.</p><div class="inputs">' +
+          '</p></div>')+'<div id="outputControl"></div>'+toolsUI()+'<form class="mt">' + stationFields +
+          '<p>Publishes to <code id="sample"></code> and sibling topics. Signed commands are optional. Use an isolated broker and per-device permissions.</p></div><div class="box mt"><h2>Serial connections</h2><p class="mt">'+(C.wired?"Fixed Heltec V3 pin assignments. Remove the JBD Bluetooth adapter before wiring.":"Select four distinct ESP32 GPIOs.")+' Match the wiring before saving. Serial settings do not change battery or charger limits.</p><div class="inputs">' +
           field("VE.Direct RX · 19200", "vrx", 0, "pin") +
           field("VE.Direct TX", "vtx", 0, "pin") +
           field("JBD RX · 9600", "brx", 0, "pin") +
@@ -2215,7 +2229,7 @@
           '<label>Contact mode<select name="relayMode"><option value="0">Disabled</option><option value="1">Maintained · hold</option><option value="2">Momentary · pulse</option></select></label>' +
           field("Relay GPIO", "relayPin", 0, "pin") +
           field("Pulse width · ms", "pulseMs", 5000, "number",100) +
-          field("Active-low relay driver", "relayLow", 0, "checkbox") +
+          (C.wired?'<p>All four relay inputs are active LOW. Fit inactive bias for boot and reset.</p>':field("Active-low relay driver", "relayLow", 0, "checkbox")) +
           '</div></div><div class="box mt"><h2>Daily inverter schedule</h2>' +
           '<p>Requires independent gateway power, BMS polling and a verified maintained contact. Never use an unknown remote jack. Times follow the selected station time zone.</p><div class="inputs">' +
           field("Enable scheduled shutdown and restart","schedule",0,"checkbox") +
@@ -2223,19 +2237,20 @@
           '<label>Restart<input required name="onMinute" type="time" value="'+hhmm(C.onMinute)+'"></label>' +
           field("Minimum restart SOC · %","restartSoc",100,"number") +
           '</div><p id="savingEstimate"></p><p>After saving, energize the relay manually to arm. A restart requires prior scheduled shutdown, synced time and healthy discharge. Manual OFF or reboot cancels it.</p><div>' +
-          '</div></div><div class="box mt"><h2>Command permissions</h2><p class="mt">Open the maintenance AP to enable outputs or change command destinations. BMS control requires a matching four-cell SP04S020. MQTT requests use HMAC-SHA256.</p><div class="inputs">' +
-          field("Allow BMS switching · local and signed MQTT", "bmsWrite",0,"checkbox") +
+          '</div></div><div class="box mt"><h2>Command permissions</h2><p class="mt">Open the maintenance AP to enable outputs or change command destinations.'+(C.wired?"":" BMS control requires a matching four-cell SP04S020.")+' MQTT requests use HMAC-SHA256.</p><div class="inputs">' +
+          (C.wired?"":field("Allow BMS switching · local and signed MQTT", "bmsWrite",0,"checkbox")) +
           field("Accept signed MQTT commands", "remote",0,"checkbox") +
-          field("Victron write ceiling · A (0 locks limit changes)","limitCap",30,"number",0) +
-          field("Allow MQTT charger switching and commissioned limits", "veWrite",0,"checkbox") +
+          (C.wired?"":field("Victron write ceiling · A (0 locks limit changes)","limitCap",30,"number",0) +
+          field("Allow MQTT charger switching and commissioned limits", "veWrite",0,"checkbox")) +
           field("Allow MQTT inverter relay", "relayWrite",0,"checkbox") +
           field("Signing key · 32–64 printable ASCII, no spaces", "commandKey",64,"password") +
           field("Clear signing key","clearKey",0,"checkbox") +
           '</div></div>' + plantSettings() + '<div class="actions"><button class="primary" type="submit">' +
           (demo ? "Apply to demo" : "Save and restart") +
-          '</button><button type="button" id="cancel">Discard changes</button></div></form><div id="fw" class="box mt"></div>';
+          '</button><button type="button" id="cancel">Discard changes</button></div></form>'+(C.wired?"":'<div id="fw" class="box mt"></div>');
         let f = $("form");
         bindTools();
+        if(C.wired)$("#journal").remove();
         function minutes(key) {
           const [h,m]=f.elements[key].value.split(":").map(Number);
           return h*60+m;
@@ -2312,7 +2327,8 @@
           for (let k of ["port", "period", "timeZone", "inverterEfficiency", "vrx", "vtx", "brx", "btx", "relayMode", "relayPin", "pulseMs","restartSoc","limitCap"])
             a[k] = +a[k];
           for (let k of ["bms", "clearSecret", "clearWifi","bmsWrite","remote","veWrite","relayWrite","relayLow","clearKey","schedule"])
-            a[k] = f.elements[k].checked;
+            a[k] = !!f.elements[k]?.checked;
+          if(C.wired){a.limitCap=0;a.relayLow=true;}
           a.offMinute=minutes("offMinute");
           a.onMinute=minutes("onMinute");
           if (a.offMinute===a.onMinute) return toast("Choose different off and restart times.");
@@ -2712,7 +2728,7 @@
         $("#side").innerHTML =
           "<b>" +
           esc(d.node || "Sunrail") +
-          (d.heltec ? "</b><br>Heltec V3 · Monitor<br>" : "</b><br>ESP32-WROOM · v0.7.2-bench<br>") +
+          (d.wired ? "</b><br>Heltec V3 · Wired<br>" : d.heltec ? "</b><br>Heltec V3 · Monitor<br>" : "</b><br>ESP32-WROOM · v0.7.2-bench<br>") +
           dot(!offline && v.ok) +
           (demo
             ? "Simulation"
@@ -2723,7 +2739,7 @@
                 : "Waiting for MPPT");
         let msg =
           d.maintenance && !offline
-            ? (d.heltec ? "Setup network active. Release BOOT. Use Settings to select a BMS." : "Maintenance network active. Release BOOT. See Firmware & updates in Settings.")
+            ? (d.wired ? "Maintenance active. Release BOOT. Relay controls are in Settings." : d.heltec ? "Setup network active. Release BOOT. Use Settings to select a BMS." : "Maintenance network active. Release BOOT. See Firmware & updates in Settings.")
             : offline
               ? "Gateway unreachable. Live values are hidden."
               : d.ap

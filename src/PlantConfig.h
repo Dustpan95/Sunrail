@@ -2,7 +2,12 @@
 #include <ArduinoJson.h>
 
 // Integer fields carry their defaults and bounds together. 0 disables optional I/O.
-#define PLANT_FIELDS(X) \
+#ifdef SUNRAIL_WIRED
+#define PROBE_FIELDS(X) X(ambient,0,0,1)
+#else
+#define PROBE_FIELDS(X)
+#endif
+#define PLANT_FIELDS(X) PROBE_FIELDS(X) \
  X(heater,0,0,4) X(heatCold,0,0,1) X(probes,0,0,2) X(ntcs,2,1,16) X(packNtc,0,0,2) X(heatOn,4,-25,18) \
  X(heatOff,9,-24,20) X(highTrip,18,1,30) X(deltaTrip,10,1,25) \
  X(heatMinutes,30,1,120) X(reserve,25,1,95) X(shed,0,0,1) \
@@ -54,6 +59,9 @@ struct PlantConfig {
       }
       ++i;
     }
+#ifdef SUNRAIL_WIRED
+    if(ambient && probes!=2)return false;
+#endif
     return heatOn<heatOff && heatOff<highTrip && (heater<2 || probes) &&
            (!ackRegister || modbus) && (!loadGuard || meters);
   }
@@ -68,3 +76,4 @@ struct PlantConfig {
 #undef EQUAL
 #undef RULE_FIELDS
 #undef PLANT_FIELDS
+#undef PROBE_FIELDS

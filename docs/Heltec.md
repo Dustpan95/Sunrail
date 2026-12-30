@@ -1,11 +1,13 @@
 # One-board Sunrail on Heltec WiFi LoRa 32 V3
 
+The older Bluetooth monitor is now built with `pio run -e heltec_v3_ble`. For the default Heltec target see [Wired controller](Heltec-Wired.md).
+
 This experimental build uses one ESP32-S3, the built-in OLED, the original JBD Bluetooth adapter and a SmartSolar VE.Direct pigtail with a bidirectional ADuM1201 interface. It needs no Linux host, external radio, I/O expander or second MCU at the station. The two device links are **read-only**. The browser can save station settings. There is no relay control, BMS switching, charger setting change or OTA upload. The WROOM firmware, pin assignments and update packages are incompatible.
 
 ## First bench test
 
 1. Confirm a WiFi LoRa 32 V3 with ESP32-S3, 8 MB flash, SX1262 and SSD1306. The HTIT-WB32LAF marking alone cannot settle the radio variant. Keep all external wiring disconnected. Back up existing firmware, configuration and any Meshtastic identity and channel information privately. Installing Sunrail replaces the board's existing application and may replace its partition map.
-2. Use PlatformIO from this branch. Build with `pio run -e heltec_v3`. For a confirmed spare V3 board only, use the PlatformIO upload target for the same environment over USB. Do not mix binaries from different builds or use the WROOM installer. Never flash through the charger or BMS harness.
+2. Use PlatformIO from this branch. Build with `pio run -e heltec_v3_ble`. For a confirmed spare V3 board only, use the PlatformIO upload target for the same environment over USB. Do not mix binaries from different builds or use the WROOM installer. Never flash through the charger or BMS harness.
 3. Open the V3 USB serial console at 115200. Save the generated setup network key and separate admin password privately. If missed, send `RESET-LOGIN` on a line by itself to replace both access keys. Join the Sunrail access point and visit **http://192.168.4.1/** as admin. Only use a trusted network. The local console uses HTTP.
 4. With the installation safely shut down per its manuals, remove the old ESP32 BMS serial harness completely, including ground. Restore the original matching plug-in Bluetooth module in its intended orientation. Never parallel a second host with it. No BMS wire, including battery negative, goes to a Heltec GPIO or its ground. Follow the manufacturer's sequence for restoring power.
 5. Close other BMS apps. In **Settings → JBD Bluetooth**, scan for nearby modules advertising service FF00. Explicitly select the correct address, verify the address type and save. Manual entry supports public and static random addresses. The monitor never selects the closest pack. Discovery is available on the setup AP with polling disabled. To change modules, first turn polling off and save. Hold BOOT for three seconds after startup to reopen the AP.
@@ -58,7 +60,9 @@ No physical wiring, BLE pairing, display, RF range or electrical behavior has be
 
 ## Optional onboard Meshtastic reports
 
-There is a second source build for this same board, `pio run -e heltec_v3_mesh`. It runs the web and MQTT monitor plus [libmeshtastic-leaf](https://github.com/Meshtastic-Solutions/libmeshtastic-leaf) on the same ESP32-S3 and uses the built-in SX1262 over SPI. The CI workflow compiles this variant without distributing the combined binary. The optional dependency is GPL-3.0-only. Review its license and all dependencies before redistribution. The plain heltec_v3 artifact has no mesh transmitter.
+The mesh environment now uses the [wired controller](Heltec-Wired.md). Its wiring supersedes the Bluetooth monitor instructions above.
+
+There is a second source build for this same board, `pio run -e heltec_v3_mesh`. It runs the web and MQTT monitor plus [libmeshtastic-leaf](https://github.com/Meshtastic-Solutions/libmeshtastic-leaf) on the same ESP32-S3 and uses the built-in SX1262 over SPI. The CI workflow compiles this variant without distributing the combined binary. The optional dependency is GPL-3.0-only. Review its license and all dependencies before redistribution. The plain heltec_v3_ble artifact has no mesh transmitter.
 
 * This is a leaf station. It sends compact text reports on a private channel. There is no routing, phone client, inbound command path or support for the stock Meshtastic configuration app on this firmware. A compatible receiving node is still needed at the other end.
 * The radio is disabled on first use. Confirm the high-band board and matching antenna before enabling RF. Mount the antenna first. Use a compatible receiver configured for US LongFast, an explicit matching frequency slot and a channel named Sunrail with a fresh random 32-byte private key and standard channel encryption. Disable MQTT bridging on that channel. Generate the key privately. Never put it into source, CI, screenshots, logs or chat.

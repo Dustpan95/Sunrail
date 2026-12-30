@@ -24,13 +24,13 @@
 #include <WiFi.h>
 #include <atomic>
 
-#ifdef SUNRAIL_HELTEC
+#if defined(SUNRAIL_HELTEC) && !defined(SUNRAIL_WIRED)
 #include "heltec/Bluetooth.h"
 #include "heltec/Inputs.h"
 heltec::Contacts inputs;
+#endif
 #ifdef SUNRAIL_MESH
 #include "heltec/Mesh.h"
-#endif
 #endif
 Acquisition bus;
 Config cfg;
@@ -60,6 +60,9 @@ void setupRelay() {
   io.mode = GPIO_MODE_OUTPUT;
   if (gpio_set_level(pin,cfg.relayLow) != ESP_OK || gpio_config(&io)!=ESP_OK) return;
   relay.drive = [](bool active) {
+#ifdef SUNRAIL_WIRED
+    active=active && !hardware.timeout.load();
+#endif
     gpio_set_level(gpio_num_t(cfg.relayPin),active != cfg.relayLow);
   };
   if (cfg.relayMode==2) {
@@ -84,7 +87,7 @@ bool setupClient() { return ap && http.client().localIP() == WiFi.softAPIP(); }
 
 CommandGate gate;
 bool commandWindow() {
-#ifdef SUNRAIL_HELTEC
+#if defined(SUNRAIL_HELTEC) && !defined(SUNRAIL_WIRED)
   return false;
 #endif
   return ap && sunrail::openWindow(maintenance, millis(), openedAt) &&
@@ -200,8 +203,12 @@ void diag(JsonObject o) {
   o["version"] = "0.7.2-bench";
 #ifdef SUNRAIL_HELTEC
   o["heltec"]=true;
+#ifdef SUNRAIL_WIRED
+  o["wired"]=true;
+#else
   o["ble_state"]=heltec::status();
   if(cfg.inputs)inputs.report(o.createNestedObject("inputs"),uptimeMs());
+#endif
 #ifdef SUNRAIL_MESH
   o["mesh"]=air::status();
   o["mesh_queued"]=air::accepted.load();
@@ -249,7 +256,7 @@ void publishTick() {
                    drops++;
                    return false;
                  });
-#ifdef SUNRAIL_HELTEC
+#if defined(SUNRAIL_HELTEC) && !defined(SUNRAIL_WIRED)
   if(cfg.inputs){
     static unsigned reported=0;
     static uint64_t sentAt=0;
@@ -396,7 +403,10 @@ void scan() {
 void setupWeb() {
   const char *fields[] = {"X-Sunrail", "Content-Type"};
   http.collectHeaders(fields, 2);
-#ifdef SUNRAIL_HELTEC
+#ifdef SUNRAIL_WIRED
+  for(const char *url : {"/api/ota","/api/charger"})
+    http.on(url,HTTP_POST,[]{http.send(403,"text/plain","Unavailable on wired Heltec.");});
+#elif defined(SUNRAIL_HELTEC)
   http.on("/api/ble",HTTP_POST,[]{
     if(!auth(true))return;
     if(!setupClient()) {http.send(403,"text/plain","Use the setup AP for Bluetooth discovery.");return;}
@@ -424,7 +434,7 @@ void setupWeb() {
     if(relay.framOK && offset>=0 && offset<1023)hardware.journal.page(rows,offset);
     respond(d);
   });
-#ifndef SUNRAIL_HELTEC
+#if !defined(SUNRAIL_HELTEC) || defined(SUNRAIL_WIRED)
   http.on("/api/ca",HTTP_POST,[]{
     if(!auth(true))return;
     if(!commandWindow() || !setupClient() || bus.writing()){
@@ -460,6 +470,7 @@ void setupWeb() {
     else if (r==Outcome::Output) http.send(200,"text/plain","Relay commanded. Inverter state unknown.");
     else http.send(409,"text/plain","Check output settings, battery status and cooldown.");
   });
+#ifndef SUNRAIL_WIRED
   http.on("/api/charger", HTTP_POST, [] {
     if (!auth(true)) return;
     const String body = http.arg("plain");
@@ -473,6 +484,7 @@ void setupWeb() {
     if (result == 202) message = "Request accepted. Wait for charger readback.";
     http.send(result, "text/plain", message);
   });
+#endif
 #endif
   http.on("/api/restart", HTTP_POST, [] {
     if (!auth(true))
@@ -576,7 +588,9 @@ void setupWeb() {
         deserializeJson(d, http.arg("plain")) ||
         !next.read(d.as<JsonObject>())) {
       http.send(400, "text/plain",
-#ifdef SUNRAIL_HELTEC
+#ifdef SUNRAIL_WIRED
+                "Check fixed wiring, signed command settings and BMS/temperature interlocks.");
+#elif defined(SUNRAIL_HELTEC)
                 "Check Bluetooth address and type, Wi-Fi, broker and passwords.");
 #else
                 "Check GPIOs, NTP host, limits, Wi-Fi and schedule. Scheduling needs a maintained relay and BMS.");
@@ -586,7 +600,7 @@ void setupWeb() {
     if(next.plant.tls && !*trust.pem){
       http.send(400,"text/plain","Install a broker CA certificate first.");return;
     }
-#ifdef SUNRAIL_HELTEC
+#if defined(SUNRAIL_HELTEC) && !defined(SUNRAIL_WIRED)
     if ((next.bms!=cfg.bms || strcmp(next.bleMac,cfg.bleMac) || next.bleType!=cfg.bleType) && !setupClient()) {
       http.send(403,"text/plain","Change the battery link on the setup AP.");return;
     }
@@ -653,6 +667,9 @@ void button() {
   }
 }
 void restartGateway() {
+#ifdef SUNRAIL_WIRED
+  relay.release();hardware.allOff();
+#endif
   if (!ota.pending) energyStore.save(bus.energy, uptimeMs(), true);
   ESP.restart();
 }
@@ -718,7 +735,7 @@ void setup() {
   Serial.printf("%s | Type RESET-LOGIN + Enter to regenerate admin login.\n",
                 node.c_str());
   Serial2.begin(19200, SERIAL_8N1, cfg.vrx, cfg.vtx);
-#ifdef SUNRAIL_HELTEC
+#if defined(SUNRAIL_HELTEC) && !defined(SUNRAIL_WIRED)
   heltec::start(cfg);
 #else
   if (cfg.bms)
@@ -782,7 +799,7 @@ void loop() {
   }
   if (!ota.pending && cfg.relayMode && !relay.ready && !relay.drive) setupRelay();
   if(!hardware.initialized && !ota.pending)hardware.begin(cfg.plant,relay);
-#ifdef SUNRAIL_HELTEC
+#if defined(SUNRAIL_HELTEC) && !defined(SUNRAIL_WIRED)
   heltec::receive(bus);
   if(cfg.inputs) {
     static bool ready=Wire1.begin(47,48,100000);
@@ -794,6 +811,7 @@ void loop() {
       next=now+(inputs.at?20:1000);
     }
   }
+#endif
 #ifdef SUNRAIL_MESH
   static bool radioStarted=false;
   if(!radioStarted && hardware.initialized && !ota.pending){
@@ -801,7 +819,6 @@ void loop() {
     air::start();
   }
   air::publish(bus);
-#endif
 #endif
   bool chargerBusy=bus.control.busy(),fetBusy=bus.fet.busy();
   bus.tick(cfg.bms, remote.pending ? (mqttWindow() && remote.session==sessions.load()) : commandWindow());

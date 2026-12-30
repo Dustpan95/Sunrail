@@ -184,11 +184,14 @@ struct Acquisition {
   }
   void tick(bool bmsEnabled, bool armed = false) {
 #ifdef SUNRAIL_HELTEC
-    // A separate BLE task owns the JBD transport. Never issue a SET here,
-    // even when a command is queued by mistake.
+    // Both Heltec variants keep equipment commands read-only.
     armed = false;
-    (void)bmsEnabled;
     fet.valid(uptimeMs(),false);
+#ifdef SUNRAIL_WIRED
+    tickBattery(bmsEnabled,millis());
+#else
+    (void)bmsEnabled;
+#endif
 #else
     fet.valid(uptimeMs(), armed && bmsEnabled);
     tickBattery(bmsEnabled, millis());
@@ -253,12 +256,15 @@ struct Acquisition {
         jbd.bad++;
       if (r == 1) {
         uint8_t *b = parser.bytes;
+#ifndef SUNRAIL_WIRED
         if (!bCmd && fet.busy()) {
           if (fet.reply(Serial1,b,pack,uptimeMs())) {
             jbd.good();
             lastBasic = fet.busy() ? 0 : uptimeMs();
           }
-        } else if (bCmd==5 && b[1]==5) {
+        } else
+#endif
+        if (bCmd==5 && b[1]==5) {
           fet.identify(b+4,b[3]);
           bCmd = 0;
         } else if (b[1] == bCmd && pack.parse(b[1], b + 4, b[3])) {
@@ -272,6 +278,7 @@ struct Acquisition {
           jbd.bad++;
       }
     }
+#ifndef SUNRAIL_WIRED
     if (fet.busy()) {
       if (bCmd && now-bmsSent < 650) return;
       if (bCmd) { bCmd=0; ++jbd.timeouts; }
@@ -280,6 +287,7 @@ struct Acquisition {
       bmsSent = now;
       return;
     }
+#endif
     if (now - bmsSent >= 650) {
       if (bCmd)
         jbd.timeouts++;

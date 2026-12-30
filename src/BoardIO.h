@@ -7,6 +7,9 @@
 #include <driver/gpio.h>
 #include <esp_timer.h>
 #include <sys/time.h>
+#ifdef SUNRAIL_WIRED
+#include "heltec/Wired.h"
+#endif
 
 // One externally powered DS18B20 per input. A second ROM on a channel is
 // a fault, never silently change which probe controls a heater.
@@ -116,20 +119,55 @@ struct BoardIO {
   std::atomic<uint32_t> heartbeat{0};
   std::atomic<bool> timeout{false};
   bool enabled[3]={};
+#ifdef SUNRAIL_WIRED
+  int pins[3]={wired::heater,wired::auxiliary1,wired::auxiliary2};
+  static constexpr int inactive=1;
+  wired::Switch permitSwitch;
+  wired::ProbeBus thermometers;
+  std::atomic<bool> opened{true};
+  bool inverterEnabled=false;
+  void guardSwitch(){
+    if(gpio_get_level(gpio_num_t(wired::permissive))){
+      opened=true;
+      if(enabled[0])gpio_set_level(gpio_num_t(wired::heater),inactive);
+    }
+  }
+#else
   int pins[3]={32,33,23};
+  static constexpr int inactive=0;
+#endif
   esp_timer_handle_t watchdog=nullptr;
   void allOff() {
-    for(int i=0;i<3;++i)if(enabled[i])gpio_set_level(gpio_num_t(pins[i]),0);
+    for(int i=0;i<3;++i)if(enabled[i])gpio_set_level(gpio_num_t(pins[i]),inactive);
+#ifdef SUNRAIL_WIRED
+    if(inverterEnabled)gpio_set_level(gpio_num_t(wired::inverter),inactive);
+#endif
   }
   void begin(const PlantConfig &p,Relay &r) {
     initialized=true;
     r.log("start");
     enabled[0]=p.heater;enabled[1]=p.rule[0].first;enabled[2]=p.rule[1].first;
+#ifdef SUNRAIL_WIRED
+    inverterEnabled=r.ready;
+    gpio_config_t sw{};
+    sw.mode=GPIO_MODE_INPUT;sw.pin_bit_mask=1ULL<<wired::permissive;
+    sw.pull_up_en=GPIO_PULLUP_ENABLE;
+    if(gpio_config(&sw)!=ESP_OK)timeout=true;
+    for(int i=0;i<3;++i)if(enabled[i]){
+      gpio_config_t driver{};
+      driver.mode=GPIO_MODE_OUTPUT;
+      driver.pin_bit_mask=1ULL<<pins[i];
+      if(gpio_set_level(gpio_num_t(pins[i]),inactive)!=ESP_OK ||
+         gpio_config(&driver)!=ESP_OK)timeout=true;
+    }
+    if(p.probes)probes[0].port.begin(wired::oneWire);
+#else
     allOff();
     for(int i=0;i<3;++i)if(enabled[i])pinMode(pins[i],OUTPUT);
     allOff();
     if(p.feedback)pinMode(39,INPUT);
     for(int i=0;i<p.probes;++i)probes[i].port.begin(i?19:18);
+#endif
     if(p.i2c()){
 #ifdef SUNRAIL_HELTEC
       pinMode(36,OUTPUT); digitalWrite(36,LOW); // Vext, active low
@@ -156,19 +194,31 @@ struct BoardIO {
         r.displayOK=Wire.endTransmission()==0 && screen.begin(SSD1306_SWITCHCAPVCC,0x3c,false,false);
       }
     }
+#ifdef SUNRAIL_WIRED
+    if(!p.outputs() && !inverterEnabled)return;
+#else
     if(!p.outputs())return;
+#endif
     esp_timer_create_args_t args{};
     args.name="io-guard";args.arg=this;
     args.callback=[](void *ptr){
       BoardIO *io=(BoardIO*)ptr;
+#ifdef SUNRAIL_WIRED
+      io->guardSwitch();
+#endif
       if(uint32_t(millis()-io->heartbeat.load())>2200){
         io->timeout=true;
         io->allOff();
       }
     };
     heartbeat=millis();
+#ifdef SUNRAIL_WIRED
+    const int period=10000;
+#else
+    const int period=200000;
+#endif
     if(esp_timer_create(&args,&watchdog)!=ESP_OK ||
-       esp_timer_start_periodic(watchdog,200000)!=ESP_OK)timeout=true;
+       esp_timer_start_periodic(watchdog,period)!=ESP_OK){timeout=true;r.ioFault=true;allOff();}
   }
   static float watts(int pin,int scale){
     uint32_t mv=0;
@@ -178,12 +228,22 @@ struct BoardIO {
   }
   void read(const PlantConfig &p,Relay &r,Acquisition &bus,bool sync) {
     if(timeout)r.ioFault=true;
+#ifdef SUNRAIL_WIRED
+    const bool closed=!gpio_get_level(gpio_num_t(wired::permissive));
+    const bool openedSince=opened.exchange(false);
+    r.setSwitch(permitSwitch.sample(closed && !openedSince && !timeout,uptimeMs()));
+    if(timeout){ r.release();r.ready=false;r.resume=false; }
+#endif
     if(p.feedback){
       r.confirmed=digitalRead(39)==HIGH;r.sensed=true;
     }
     if(uptimeMs()-lastScan<1000)return;
     lastScan=uptimeMs();
+#ifdef SUNRAIL_WIRED
+    if(p.probes)thermometers.cycle(probes[0].port,r,p.probes,lastScan);
+#else
     for(int i=0;i<p.probes;++i)probes[i].cycle(r.probe[i]);
+#endif
     if(p.meters){r.ac=watts(34,p.acScale);r.dc=watts(35,p.dcScale);}
     if(r.rtcOK && sync && time(nullptr)>=1704067200)rtc.adjust(DateTime(uint32_t(time(nullptr))));
     if(r.displayOK){
@@ -192,7 +252,12 @@ struct BoardIO {
       if(bus.bmsOK())screen.printf("SOC %u%%  %.2f V\nPack %+.1f A\n",bus.pack.soc,bus.pack.v,bus.pack.a);
       else screen.println("BMS offline");
       if(bus.fresh(1))screen.printf("PV %.0f W\n",bus.samples[1].value);
-#ifdef SUNRAIL_HELTEC
+#ifdef SUNRAIL_WIRED
+      screen.printf("SPST %s  K2 %d\n",r.heatSwitch?"ARM":"OFF",r.heat);
+      screen.printf("Heat %s\n",r.heatReason);
+      screen.printf("K1 %d  K3 %d  K4 %d\n",r.active.load(),r.aux[0].on,r.aux[1].on);
+      screen.printf("T %.1f / %.1f C",r.probe[0].read(lastScan),r.probe[1].read(lastScan));
+#elif defined(SUNRAIL_HELTEC)
       if(bus.fresh(0))screen.printf("PV %.2f V\\n",bus.samples[0].value);
       if(bus.bmsOK()) {
         screen.printf("Protection %04X\\n",bus.pack.protect);
@@ -208,6 +273,13 @@ struct BoardIO {
     heartbeat=millis();
     if(inhibit || timeout || r.ioFault){allOff();return;}
     bool levels[]={r.heat,r.aux[0].on,r.aux[1].on};
-    for(int i=0;i<3;++i)if(enabled[i])gpio_set_level(gpio_num_t(pins[i]),levels[i]);
+#ifdef SUNRAIL_WIRED
+    levels[0]=levels[0] && r.heatSwitch && !opened.load();
+#endif
+    for(int i=0;i<3;++i)if(enabled[i])gpio_set_level(gpio_num_t(pins[i]),levels[i]!=inactive);
+#ifdef SUNRAIL_WIRED
+    guardSwitch();
+    if(timeout)allOff();
+#endif
   }
 };

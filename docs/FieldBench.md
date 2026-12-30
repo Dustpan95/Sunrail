@@ -1,6 +1,6 @@
 # Sunrail field bench
 
-For an ESP32-S3 with an onboard radio and display, use the separate [Heltec V3 monitor guide](Heltec.md). The two-UART wiring below does not apply to that build.
+For an ESP32-S3 with an onboard radio and display, use the [Heltec V3 dual-UART controller](Heltec-Wired.md) or the [legacy BLE monitor](Heltec.md). Their pin assignments are distinct from the readers below.
 
 The hardware/field-bench branch keeps the full WROOM app separate from small USB monitors. No physical equipment, isolation, relays, displays or RF paths have been verified. Test on loose boards first. Never install a bench binary over a commissioned controller. Keep a backup of the existing firmware and settings.
 

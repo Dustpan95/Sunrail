@@ -12,7 +12,10 @@ struct Config {
        host[81] = "", user[65] = "", secret[97] = "", topic[81] = "solar",
        admin[65] = "", apKey[64] = "";
   int port = 1883, period = 5;
-#ifdef SUNRAIL_HELTEC
+#ifdef SUNRAIL_WIRED
+  int vrx=4, vtx=5, brx=6, btx=7;
+  Config(){ plant.oled=1; relayPin=47; relayLow=true; }
+#elif defined(SUNRAIL_HELTEC)
   int vrx = 4, vtx = 5, brx = -1, btx = -1;
   char bleMac[18] = {};
   int bleType = 0;
@@ -79,7 +82,10 @@ struct Config {
     o["brx"] = brx;
     o["btx"] = btx;
     o["bms"] = bms;
-#ifdef SUNRAIL_HELTEC
+#ifdef SUNRAIL_WIRED
+    o["heltec"]=true;
+    o["wired"]=true;
+#elif defined(SUNRAIL_HELTEC)
     o["heltec"] = true;
     o["bleMac"] = bleMac;
     o["bleType"] = bleType;
@@ -190,7 +196,12 @@ struct Config {
        (plant.loadGuard && !schedule) ||
        (plant.shed && schedule && restartSoc<=plant.reserve) ||
        (plant.auxRemote && !remote) || (plant.tls && !*host))return false;
-#ifdef SUNRAIL_HELTEC
+#ifdef SUNRAIL_WIRED
+    if (vrx!=4 || vtx!=5 || brx!=6 || btx!=7 || relayPin!=47 || !relayLow ||
+        veWrite || bmsWrite || limitCap || plant.feedback || plant.meters ||
+        plant.rtc || plant.fram || plant.modbus || plant.ackRegister ||
+        o.containsKey("inputs") || o.containsKey("bleMac")) return false;
+#elif defined(SUNRAIL_HELTEC)
     // This board has no equipment write path and no wired BMS connector.
     if (!field(o,"bleMac",bleMac) || !o["bleType"].is<int>()) return false;
     bleType = o["bleType"];
@@ -231,6 +242,13 @@ struct Config {
            ((!strcmp(before.host, host) && before.port == port) || !*host ||
             !*before.secret || !*secret || strlen(edit["secret"] | ""));
   }
+  static const char *storageKey() {
+#ifdef SUNRAIL_WIRED
+    return "v3wired";
+#else
+    return "config";
+#endif
+  }
   bool store() const {
     DynamicJsonDocument doc(8192);
     write(doc.to<JsonObject>(), true);
@@ -243,7 +261,7 @@ struct Config {
     nvs_handle_t h;
     if (nvs_open("sunrail", NVS_READWRITE, &h) != ESP_OK)
       return false;
-    bool ok = nvs_set_str(h, "config", json.c_str()) == ESP_OK &&
+    bool ok = nvs_set_str(h, storageKey(), json.c_str()) == ESP_OK &&
               nvs_commit(h) == ESP_OK;
     nvs_close(h);
     return ok;
@@ -274,21 +292,41 @@ struct Config {
     if (rc != ESP_OK)
       return false;
     size_t size = 0;
-    rc = nvs_get_str(h, "config", nullptr, &size);
+    const char *key=storageKey();
+    rc = nvs_get_str(h, key, nullptr, &size);
+#ifdef SUNRAIL_WIRED
+    const bool migrate=rc==ESP_ERR_NVS_NOT_FOUND;
+    if(migrate){
+      key="config";
+      rc=nvs_get_str(h,key,nullptr,&size);
+    }
+#endif
     if (rc != ESP_OK || size < 3 || size > 3801) {
       nvs_close(h);
       return rc == ESP_ERR_NVS_NOT_FOUND && !pending && resetKey();
     }
     std::unique_ptr<char[]> json(new (std::nothrow) char[size]);
-    bool ok = json && nvs_get_str(h, "config", json.get(), &size) == ESP_OK;
+    bool ok = json && nvs_get_str(h, key, json.get(), &size) == ESP_OK;
     nvs_close(h);
     if (!ok)
       return false;
     DynamicJsonDocument doc(8192);
     Config next;
     const char *record = json.get();
-    if (deserializeJson(doc, record) || !next.read(doc.as<JsonObject>()))
-      return false;
+    if (deserializeJson(doc, record)) return false;
+#ifdef SUNRAIL_WIRED
+    // Import only a legacy V3 monitor. Keep its original NVS key intact.
+    // Never arm outputs or automatically start a new battery transport.
+    if(migrate){
+      if(pending || doc["heltec"]!=true || !doc.containsKey("bleMac") ||
+         doc["brx"]!=-1 || doc["btx"]!=-1) return false;
+      doc.remove("inputs");doc.remove("bleMac");doc.remove("bleType");
+      doc["brx"]=6;doc["btx"]=7;doc["bms"]=false;
+      doc["relayPin"]=47;doc["relayLow"]=true;
+      if(doc["relayMode"]!=0 || doc["remote"]==true || doc.overflowed())return false;
+    }
+#endif
+    if (!next.read(doc.as<JsonObject>()))return false;
     if (!*next.apKey) {
       // Migrate pre-0.2 configurations only outside a trial boot.
       if (pending)

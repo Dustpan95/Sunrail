@@ -60,6 +60,15 @@ struct Event {
 };
 struct Plant {
   Probe probe[2];
+#ifdef SUNRAIL_WIRED
+  bool heatSwitch=false;
+  char romLabel[2][17]={};
+  void setSwitch(bool closed){
+    if(closed!=heatSwitch)log("heat switch",closed);
+    heatSwitch=closed;
+    if(!closed)heatReady.since=0;
+  }
+#endif
   Channel aux[2];
   Delay low, spread, badFeedback, quiet, shedding, heatReady;
   uint16_t alarms=0, unacked=0, first=0;
@@ -142,7 +151,11 @@ struct Plant {
       if(!(v>=-40 && v<=80)){validB=false;continue;}
       bmin=fminf(bmin,v);bmax=fmaxf(bmax,v);
     }
-    for(int i=0;i<p.probes;++i){
+    int monitored=p.probes;
+#ifdef SUNRAIL_WIRED
+    if(p.ambient) --monitored;
+#endif
+    for(int i=0;i<monitored;++i){
       float v=probe[i].read(now);
       if(!std::isfinite(v))validE=false;
       emin=fminf(emin,v);emax=fmaxf(emax,v);
@@ -160,7 +173,11 @@ struct Plant {
     eCold=validE && (eCold ? emin<p.heatOff : emin<=p.heatOn);
     bool want=p.heater==1?bCold:p.heater==2?eCold:p.heater==3?(bCold||eCold):(bCold&&eCold);
     bool ready=heatReady.held(valid && heaterPermit && !trip && !heatOff,now,10);
-    heatReason=!p.heater?"disabled":trip?"trip":!valid?"sensor":!heaterPermit?"interlock":
+    heatReason=!p.heater?"disabled":
+#ifdef SUNRAIL_WIRED
+      !heatSwitch?"switch_open":
+#endif
+      trip?"trip":!valid?"sensor":!heaterPermit?"interlock":
       heatOff?"off":hot?"warm":!want?"satisfied":!ready || (!heat && now-heatChanged<30000)?"waiting":"heating";
     bool next=!strcmp(heatReason,"heating");
     if(next!=heat){heat=next;heatChanged=now;log("heater",heat);}
@@ -178,6 +195,9 @@ struct Plant {
     // bits. Only the heater may run, and only with charge OFF, discharge ON.
     chargeColdOnly=fresh && b.protect==0x0020;
     heaterPermit=permit || (ready && p.heatCold && chargeColdOnly && b.fets==2);
+#ifdef SUNRAIL_WIRED
+    heaterPermit=heaterPermit && heatSwitch;
+#endif
     double hours=last && now-last<=2500 ? (now-last)/3600000.0 : 0;
     last=now;
     bool measured=std::isfinite(ac) && std::isfinite(dc);
@@ -237,6 +257,10 @@ struct Plant {
   }
   void reportPlant(JsonObject o,const Config &cfg,const Acquisition &bus) const {
     const auto &p=cfg.plant;
+#ifdef SUNRAIL_WIRED
+    o["heat_switch"]=heatSwitch;
+    o["probe1_id"]=romLabel[0];o["probe2_id"]=romLabel[1];
+#endif
     o["heater"]=heat;o["heat_state"]=heatReason;o["trip"]=trip;
     o["alarm"]=alarms;o["unacked"]=unacked;o["first"]=first;o["seq"]=sequence;
     o["charge_cold_only"]=chargeColdOnly;o["heater_permit"]=heaterPermit;
