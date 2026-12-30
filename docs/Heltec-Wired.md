@@ -4,7 +4,22 @@ Experimental ESP32-S3 target for the **WiFi LoRa 32 V3**. Check the actual revis
 
 Build with `pio run -e heltec_v3` or `pio run -e heltec_v3_mesh` for [optional outgoing radio reports](Heltec.md#optional-onboard-meshtastic-reports). Keep the original Bluetooth monitor with `pio run -e heltec_v3_ble`. Disconnect its MCP23017 and Bluetooth dongle before converting. Never install WROOM images or use a WROOM pin map on this device.
 
-[Printable enclosure and assembly guide](../enclosure/) · Check the button, switch and nut coupons first.
+[Wiring diagram and 1:1 mounting template (PDF)](wiring/Sunrail-V3-Wiring.pdf) · [Rev B enclosure and assembly guide](../enclosure/) · [Diagram source](wiring/draw.py)
+
+Use sheet 1 for the two UARTs, sheet 2 for physical header orientation and supply checks, sheet 3 for relay commands, switch and sensors, and sheet 4 for the relay drilling pattern and commissioning. Read the Heltec from the OLED side with USB-C at the bottom. J3 is on the left, J2 on the right. Pin 1 is at the USB end of each header. The ADuM numbers below are **IC pins**. Trace the actual breakout pads with no power connected.
+
+| Heltec header | Function | Isolator path | Equipment terminal |
+|---|---|---|---|
+| J3.15 | GPIO4 RX | ISO-A pin 2 ← 7 | VE.Direct 3 TX |
+| J3.16 | GPIO5 TX | ISO-A pin 3 → 6 | VE.Direct 2 RX |
+| J3.17 | GPIO6 RX | ISO-B pin 2 ← 7 | JBD 2 TX |
+| J3.18 | GPIO7 TX | ISO-B pin 3 → 6 | JBD 3 RX |
+| J3.02, J3.01 | 3V3, GND-L | Both ICs pins 1 and 4 respectively | No field jumper |
+| Field side A | Check power first | ISO-A pin 8, pin 5 | VE.Direct 4 Power +, 1 GND |
+| Field side B | Hold VDD until verified | ISO-B pin 8, pin 5 | Local matched supply, JBD 4 GND |
+
+See [Overkill manual D.1.2](https://www.soaringtasmania.org.au/wp-content/uploads/2022/08/Overkill_Solar_BMS_Instruction_Manual-4.pdf#page=68). The Bluetooth dongle socket uses the reverse numbering. Identify the BMS end before tracing the harness. The [4S datasheet](https://overkillsolar.com/Public_Domain_Photos/4S_BMS_Data_Sheet.pdf) describes 5 V TTL. This does not confirm the voltage on BMS pin 1. Keep it disconnected until the actual revision, current budget and logic levels are known. Check for a 100 nF bypass at pins 1–4 and 8–5 of each IC. Use a separate 10 kΩ pull-up on each controller TX line to logic 3V3.
+
 
 ## Fixed wiring
 
