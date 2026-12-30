@@ -15,7 +15,7 @@ int main() {
   std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(file)), {});
   assert(bytes.size() > 65536);
   Firmware f;
-  for(const char *other:{"esp32-wroom-victron","esp32-wroom-full","heltec-v3"}) {
+  for(const char *other:{"esp32-wroom-victron","esp32-wroom-full","heltec-v3","esp32-c6-victron"}) {
     if (!strcmp(Profile,other)) continue;
     std::ifstream in(package(other),std::ios::binary);
     std::vector<uint8_t> foreign((std::istreambuf_iterator<char>(in)), {});

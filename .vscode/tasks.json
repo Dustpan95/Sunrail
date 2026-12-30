@@ -75,6 +75,7 @@
         "esp32-wroom-victron",
         "esp32-wroom-full",
         "heltec-v3",
+        "esp32-c6-victron",
         "all"
       ],
       "default": "esp32-wroom-victron"

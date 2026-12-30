@@ -1,4 +1,4 @@
-"""Classic ESP32 only. Read SPI NOR twice in one session. No flash writes."""
+"""Classic ESP32 and ESP32-C6. Read SPI NOR twice in one session. No flash writes."""
 import argparse
 import hashlib
 import json
@@ -12,6 +12,8 @@ from importlib.metadata import version
 MIB = 1024 * 1024
 SIZES = {x * MIB for x in (1, 2, 4, 8, 16)}
 FILENAME = 'full-flash.bin'
+# Expected bootloader offset and capacity for the supported Sunrail targets.
+LAYOUTS = {'ESP32': (0x1000, 4*MIB), 'ESP32-C6': (0, 8*MIB)}
 ROOT = Path.home() / 'Sunrail-Backups'
 
 def digest(b):
@@ -24,8 +26,8 @@ def valid(data, size):
         raise ValueError('Flash is blank or returned one repeated byte. No usable backup.')
 
 def read_twice(api, rom, baud):
-    if rom.CHIP_NAME != 'ESP32':
-        raise ValueError('Only classic ESP32 is supported. Check the selected port.')
+    if rom.CHIP_NAME not in LAYOUTS:
+        raise ValueError('Only classic ESP32 and ESP32-C6 are supported. Check the selected port.')
     if rom.secure_download_mode or rom.get_flash_encryption_enabled() or rom.get_secure_boot_enabled():
         raise ValueError('Protected device. Stop and check its official recovery procedure.')
     esp = api.run_stub(rom)
@@ -58,7 +60,10 @@ def verify(folder):
         raise ValueError('Backup digest mismatch.')
     return info
 
-def save(data, root, tool):
+def save(data, root, tool, chip='ESP32'):
+    if chip not in LAYOUTS:
+        raise ValueError('Unknown chip family.')
+    boot_offset = LAYOUTS[chip][0]
     if len(data) not in SIZES:
         raise ValueError('Unsupported image length.')
     valid(data, len(data))
@@ -67,9 +72,10 @@ def save(data, root, tool):
         raise ValueError('Select a private backup location outside any source tree.')
     root.mkdir(mode=0o700, parents=True, exist_ok=True)
     now = datetime.now(timezone.utc)
-    info = {'utc': now.isoformat(),'chip':'ESP32','offset':0,'bytes':len(data),
+    info = {'utc': now.isoformat(),'chip':chip,'offset':0,'bytes':len(data),
             'sha256':digest(data),'identical_reads':2,'esptool':tool,
-            'boot_header_at_0x1000':data[0x1000] == 0xe9,
+            'boot_offset':boot_offset,
+            f'boot_header_at_{boot_offset:#x}':data[boot_offset] == 0xe9,
             'partition_magic_at_0x8000':data[0x8000:0x8002] == b'\xaa\x50'}
     with tempfile.TemporaryDirectory(prefix='.pending-', dir=root) as working:
         p = Path(working)
@@ -81,7 +87,7 @@ def save(data, root, tool):
                 os.fsync(f.fileno())
         if verify(p) != info:
             raise ValueError('On-disk verification failed.')
-        result = root / ('ESP32-'+now.strftime('%Y%m%d-%H%M%SZ-')+p.name[9:])
+        result = root / (chip+'-'+now.strftime('%Y%m%d-%H%M%SZ-')+p.name[9:])
         if result.exists():
             raise FileExistsError(result)
         p.rename(result)
@@ -120,7 +126,7 @@ def main():
     with api.connect_esp(port=port,chip='auto') as rom:
         try:
             data = read_twice(api,rom,opts.baud)
-            folder = save(data,opts.output,version('esptool'))
+            folder = save(data,opts.output,version('esptool'),rom.CHIP_NAME)
         finally:
             try:
                 api.reset_chip(rom,'hard-reset')
@@ -130,10 +136,13 @@ def main():
     print('\nBACKUP VERIFIED - two identical full reads and an on-disk check.')
     print(folder / FILENAME)
     print(f"{info['bytes']:,} bytes. SHA-256 {info['sha256']}")
-    if not (info['boot_header_at_0x1000'] and info['partition_magic_at_0x8000']):
+    chip = info['chip']
+    offset, expected = LAYOUTS[chip]
+    print(f'{chip}, expected bootloader at {offset:#x}')
+    if not (info[f'boot_header_at_{offset:#x}'] and info['partition_magic_at_0x8000']):
         print('STOP. Unusual boot or partition layout. Investigate before replacing this firmware.')
-    if len(data)!=4*MIB:
-        print('STOP. This is not the 4 MiB target of the supplied Sunrail first-install image.')
+    if len(data)!=expected:
+        print(f'STOP. The {chip} Sunrail image expects {expected//MIB} MiB of flash.')
     print('A matching backup does not prove bootability or compatibility. No firmware was installed.')
 
 if __name__ == '__main__':

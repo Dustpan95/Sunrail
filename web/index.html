@@ -1148,7 +1148,7 @@
         $("#energy").hidden = solo;
         $("#energy").innerHTML = solo ? "" : energyView(v,d,data.energy);
         if(!$("#automationSummary"))view.insertAdjacentHTML("beforeend",'<div class="box mt" id="automationSummary"></div>');
-        $("#automationSummary").hidden = d.profile==="esp32-wroom-victron";
+        $("#automationSummary").hidden = chargerOnly(d.profile);
         $("#automationSummary").innerHTML=d.heltec && !d.wired ? inputPanel(d.inputs) : plantStatus();
         $("#cells").innerHTML = solo ?
           '<div class="box"><h2>VE.Direct HEX</h2>' +
@@ -1376,6 +1376,7 @@
         let checks = [];
         if (!v.ok)
           checks.push(
+            d.profile==="esp32-c6-victron" ? "Check the VE.Direct UART1 pins in Settings. Defaults are GPIO20 RX and GPIO21 TX. Check both isolator supplies and normal serial mode." :
             d.heltec ? "Check 19200 8N1, both isolator supplies and VE.Direct normal serial mode. Heltec RX is GPIO4 and TX is GPIO5." :
             "VE.Direct is missing required readings. Verify 19200 8N1, RX/TX direction, both isolator supplies and normal serial mode in VictronConnect.",
           );
@@ -1422,7 +1423,7 @@
               dot(true) +
               "All enabled connections are responding.</p>") +
           '</div><div class="grid">' +
-          link("VE.Direct · UART2", d.ve) +
+          link(d.profile==="esp32-c6-victron"?"VE.Direct · UART1":"VE.Direct · UART2", d.ve) +
           (d.heltec && !d.wired ? link("JBD Bluetooth · "+esc(d.ble_state),d.jbd) : d.bms_enabled ? link("JBD · UART1", d.jbd) : '<div class="box"><h2>JBD · UART1</h2><p class="mt">Polling disabled in Settings.</p></div>') +
           '</div><div class="grid"><div class="box"><h2>Gateway</h2>' +
           (d.mesh ? line("Mesh · queued / refused",esc(d.mesh)+" · "+d.mesh_queued+" / "+d.mesh_refused) : "") +
@@ -1474,6 +1475,9 @@
             age ?? "—",
           ]),
         );
+      }
+      function chargerOnly(profile) {
+        return profile==="esp32-wroom-victron" || profile==="esp32-c6-victron";
       }
       const pins = [13, 14, 16, 17, 18, 19, 21, 22, 23, 25, 26, 27, 32, 33];
       let saving = false,
@@ -1745,7 +1749,7 @@
       }
       function outputUI() {
         const el = $("#outputControl");
-        if (!el || flashing || C.profile==="esp32-wroom-victron") return;
+        if (!el || flashing || chargerOnly(C.profile)) return;
         const {b,d,control:c={}} = data, r = d.relay || {};
         const armed = demo || (d.maintenance && d.ap && !d.pending && c.challenge);
         const allow = armed && !offline && !sending && !saving && !c.busy;
@@ -1994,12 +1998,13 @@
           if (
             !file ||
             !file.name.endsWith(".sru") ||
-            file.size < 65584 ||
-            file.size > d.slot_bytes + 48
+            file.size < 65584
           )
             return toast("Select a valid .sru package within the slot size.");
           if(d.ota_target && new TextDecoder().decode(await file.slice(0,12).arrayBuffer())!==d.ota_target)
             return toast("Wrong OTA profile. Select the package for "+d.profile+".");
+          if (file.size > d.slot_bytes + 48)
+            return toast("Package exceeds this device’s OTA slot size.");
           if (
             !confirm(
               "Write " +
@@ -2159,7 +2164,8 @@
                 ? '<select name="' +
                   key +
                   '">' +
-                  (C.wired?[C[key]]:pins)
+                  (C.wired ? [C[key]] : C.profile==="esp32-c6-victron"
+                    ? (["vrx","vtx"].includes(key) ? [18,19,20,21,22,23] : [-1]) : pins)
                     .map(
                       (p) =>
                         "<option " +
@@ -2243,7 +2249,7 @@
           (!C.bms ? "Read only without live four-cell BMS monitoring." : C.limitCap ? 'Ceiling '+C.limitCap+' A. Writes persist in charger flash. Use only for occasional changes.'
             : 'Locked. Set a ceiling in Command permissions to allow changes.') +
           '</p></div>'+'<div id="outputControl"></div>'+toolsUI()+'<form class="mt">' + stationFields +
-          '<p>Publishes to <code id="sample"></code> and sibling topics. Signed commands are optional. Use an isolated broker and per-device permissions.</p></div><div class="box mt"><h2>Serial connections</h2><p class="mt">'+(C.wired?"Fixed Heltec V3 pin assignments. Remove the JBD Bluetooth adapter before wiring.":C.profile==="esp32-wroom-victron"?"Select two distinct VE.Direct GPIOs. This build reserves 26 and 27 for the inactive JBD link.":"Select four distinct ESP32 GPIOs.")+' Match the wiring before saving. Serial settings do not change battery or charger limits.</p><div class="inputs">' +
+          '<p>Publishes to <code id="sample"></code> and sibling topics. Signed commands are optional. Use an isolated broker and per-device permissions.</p></div><div class="box mt"><h2>Serial connections</h2><p class="mt">'+(C.wired?"Fixed Heltec V3 pin assignments. Remove the JBD Bluetooth adapter before wiring.":C.profile==="esp32-c6-victron"?"UART1 uses GPIO20 RX and GPIO21 TX by default. Choose distinct pins from GPIO18 to GPIO23. Keep both console ports free.":chargerOnly(C.profile)?"Select two distinct VE.Direct GPIOs. This build reserves 26 and 27 for the inactive JBD link.":"Select four distinct ESP32 GPIOs.")+' Match the wiring before saving. Serial settings do not change battery or charger limits.</p><div class="inputs">' +
           field("VE.Direct RX · 19200", "vrx", 0, "pin") +
           field("VE.Direct TX", "vtx", 0, "pin") +
           field("JBD RX · 9600", "brx", 0, "pin") +
@@ -2262,11 +2268,11 @@
           '<label>Restart<input required name="onMinute" type="time" value="'+hhmm(C.onMinute)+'"></label>' +
           field("Minimum restart SOC · %","restartSoc",100,"number") +
           '</div><p id="savingEstimate"></p><p>After saving, energize the relay manually to arm. A restart requires prior scheduled shutdown, synced time and healthy discharge. Manual OFF or reboot cancels it.</p><div>' +
-          '</div></div><div class="box mt"><h2>Command permissions</h2><p class="mt">Open the maintenance AP to enable outputs or change command destinations.'+(C.profile==="esp32-wroom-victron"?"":" BMS control requires a matching four-cell SP04S020.")+' MQTT requests use HMAC-SHA256.</p><div class="inputs">' +
+          '</div></div><div class="box mt"><h2>Command permissions</h2><p class="mt">Open the maintenance AP to enable outputs or change command destinations.'+(chargerOnly(C.profile)?"":" BMS control requires a matching four-cell SP04S020.")+' MQTT requests use HMAC-SHA256.</p><div class="inputs">' +
           (field("Allow BMS switching · local and signed MQTT", "bmsWrite",0,"checkbox")) +
           field("Accept signed MQTT commands", "remote",0,"checkbox") +
           (field("Victron write ceiling · A (0 locks limit changes)","limitCap",30,"number",0) +
-          field(C.profile==="esp32-wroom-victron"?"Allow MQTT charger switching":"Allow MQTT charger switching and commissioned limits", "veWrite",0,"checkbox")) +
+          field(chargerOnly(C.profile)?"Allow MQTT charger switching":"Allow MQTT charger switching and commissioned limits", "veWrite",0,"checkbox")) +
           field("Allow MQTT inverter relay", "relayWrite",0,"checkbox") +
           field("Signing key · 32–64 printable ASCII, no spaces", "commandKey",64,"password") +
           field("Clear signing key","clearKey",0,"checkbox") +
@@ -2280,8 +2286,8 @@
           const h=$("#p_heater")?.closest(".box");
           if(h)h.insertAdjacentHTML("beforeend",'<p>Heater permissive · GPIO13. An open switch blocks heat. Close to GND to permit Auto.</p>');
         }
-        if(C.profile==="esp32-wroom-victron"){
-          $("#chargerControl").insertAdjacentHTML("beforebegin",'<div class="box"><h2>ESP32-WROOM · Victron only</h2><p>Only the charger UART is active. This profile supports guarded charger on/off commands. Charge current limits require a full build and live BMS.</p></div>');
+        if(chargerOnly(C.profile)){
+          $("#chargerControl").insertAdjacentHTML("beforebegin",'<div class="box"><h2>'+(C.profile==="esp32-c6-victron"?"ESP32-C6":"ESP32-WROOM")+' · Victron only</h2><p>Only the charger UART is active. This profile supports guarded charger on/off commands. Charge current limits require a full build and live BMS.</p></div>');
           $("#outputControl").hidden=true;
           $("#p_tls").closest("details").querySelector("summary").textContent="Broker security";
           $("#p_tls").closest("details").querySelector("p").textContent="MQTT TLS requires a trusted CA and a valid clock.";
@@ -2353,7 +2359,7 @@
         };
         $("#cancel").onclick = settings;
         function sample() {
-          $("#sample").textContent = f.elements.topic.value + (C.profile==="esp32-wroom-victron"?"/victron/live":"/energy");
+          $("#sample").textContent = f.elements.topic.value + (chargerOnly(C.profile)?"/victron/live":"/energy");
         }
         sample();
         f.elements.topic.oninput = sample;
@@ -2404,7 +2410,9 @@
             return toast("Signed MQTT requires a host and signing key.");
           if ((a.clearWifi && a.wifiKey) || (a.clearSecret && a.secret))
             return toast("Choose either a new password or the clear option.");
-          if (new Set([a.vrx, a.vtx, a.brx, a.btx]).size !== 4)
+          if (C.profile==="esp32-c6-victron" && a.vrx===a.vtx)
+            return toast("Choose different GPIOs for VE.Direct RX and TX.");
+          if (C.profile!=="esp32-c6-victron" && new Set([a.vrx, a.vtx, a.brx, a.btx]).size !== 4)
             return toast("Choose four unique GPIOs.");
           if (
             !a.name.trim() ||

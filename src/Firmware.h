@@ -2,6 +2,21 @@
 #include "UpdatePolicy.h"
 #include <esp_ota_ops.h>
 #include <mbedtls/sha256.h>
+#ifdef ARDUINO_ARCH_ESP32
+#include <mbedtls/version.h>
+#endif
+
+namespace sunrail {
+#if defined(MBEDTLS_VERSION_MAJOR) && MBEDTLS_VERSION_MAJOR >= 3
+constexpr auto shaStart = mbedtls_sha256_starts;
+constexpr auto shaUpdate = mbedtls_sha256_update;
+constexpr auto shaFinish = mbedtls_sha256_finish;
+#else
+constexpr auto shaStart = mbedtls_sha256_starts_ret;
+constexpr auto shaUpdate = mbedtls_sha256_update_ret;
+constexpr auto shaFinish = mbedtls_sha256_finish_ret;
+#endif
+}
 
 // Override Arduino's immediate confirmation. On rollback-capable bootloaders,
 // let the new app reach a working network and service loop first.
@@ -63,7 +78,7 @@ struct Firmware {
   }
   void append(const uint8_t *p, size_t len) {
     if (len && (!image.accept(len) ||
-                mbedtls_sha256_update_ret(&sha, p, len) != 0 ||
+                sunrail::shaUpdate(&sha, p, len) != 0 ||
                 esp_ota_write(handle, p, len) != ESP_OK))
       abort("Write failed or excess data.");
   }
@@ -92,7 +107,7 @@ struct Firmware {
       }
       active = true;
       mbedtls_sha256_init(&sha);
-      if (mbedtls_sha256_starts_ret(&sha, 0) != 0) {
+      if (sunrail::shaStart(&sha, 0) != 0) {
         abort("Digest init failed.");
         return;
       }
@@ -113,7 +128,7 @@ struct Firmware {
     }
     receiving = false;
     uint8_t actual[32];
-    if (mbedtls_sha256_finish_ret(&sha, actual) != 0 ||
+    if (sunrail::shaFinish(&sha, actual) != 0 ||
         !image.complete(actual)) {
       abort("Truncated package or digest mismatch.");
       return;

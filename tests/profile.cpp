@@ -16,7 +16,23 @@ int main(){
   Acquisition bus;
   Relay r;
 #ifdef SUNRAIL_VICTRON
+#ifdef SUNRAIL_C6
+  assert(!c6Record.empty() && veRecord.empty() && saved.empty() && !c.bms);
+  assert(c.vrx==20 && c.vtx==21 && c.brx==-1 && c.btx==-1 && c.relayPin==-1);
+  assert(sunrail::BootPin==9 && sunrail::ChipId==13 && sunrail::SlotSize==0x330000);
+  assert(&victronPort()==&Serial1);
+  for(int rx=-1;rx<=35;rx++)for(int tx=-1;tx<=35;tx++){
+    d["vrx"]=rx;d["vtx"]=tx;
+    assert(reads()==(rx>=18 && rx<=23 && tx>=18 && tx<=23 && rx!=tx));
+  }
+  d["vrx"]=20;d["vtx"]=21;
+  d["brx"]=17;assert(!reads());d["brx"]=-1;
+  d["relayPin"]=22;assert(!reads());d["relayPin"]=-1;
+  d["profile"]="esp32-wroom-victron";assert(!reads());d["profile"]=sunrail::Profile;
+  assert(reads());
+#else
   assert(!veRecord.empty() && saved.empty() && !c.bms);
+#endif
   d["bms"]=true; assert(!reads()); d["bms"]=false;
   d["relayMode"]=1; assert(!reads()); d["relayMode"]=0;
   d["plant"]["probes"]=1; assert(!reads());
@@ -27,6 +43,19 @@ int main(){
   assert(dispatch("victron.read",c,bus,r,true)==Outcome::Read);
   c.remote=false;
   for(int i=0;i<500;i++){clockMs+=700; bus.tick(true,true);}
+#ifdef SUNRAIL_C6
+  assert(Serial2.sent.empty() && !Serial1.sent.empty());
+  saved="unrelated";veRecord="other";
+  auto before=c6Record;
+  c.vrx=19;c.vtx=23;
+  failCommit=true;assert(!c.store() && c6Record==before);failCommit=false;
+  assert(c.store() && saved=="unrelated" && veRecord=="other");
+  Config loaded;
+  assert(loaded.load(true) && loaded.vrx==19 && loaded.vtx==23 && !loaded.bms);
+  c6Record.clear();
+  assert(!loaded.load(true) && saved=="unrelated" && veRecord=="other");
+  std::cout<<"C6 UART1, all 1369 pin pairs, protected pins, command exclusions and isolated NVS passed.\n";
+#else
   assert(Serial1.sent.empty());
   // Emulate an older full WROOM. A trial boot must leave the original intact.
   c.bms=true;c.bmsWrite=true;c.veWrite=true;c.relayMode=1;c.plant.heater=1;
@@ -43,6 +72,7 @@ int main(){
   Config loaded;
   assert(loaded.load(true) && !loaded.bms && !strcmp(loaded.ssid,c.ssid));
   std::cout<<"Victron settings isolation, legacy import, command exclusions and silent JBD passed.\n";
+#endif
 #else
   assert(c.bms && !saved.empty() && veRecord.empty());
   d["plant"]["heater"]=1;

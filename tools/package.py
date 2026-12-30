@@ -11,6 +11,7 @@ PROFILES = {
     "esp32-wroom-victron": (b"SR-VEONLY-1!", 0, 0x140000, 0x400000),
     "esp32-wroom-full": (b"SR-WRFULL-1!", 0, 0x140000, 0x400000),
     "heltec-v3": (b"SR-HTV3RW-1!", 9, 0x330000, 0x800000),
+    "esp32-c6-victron": (b"SR-C6VE-001!", 13, 0x330000, 0x800000),
 }
 HEADER = struct.Struct("<12sI32s")
 

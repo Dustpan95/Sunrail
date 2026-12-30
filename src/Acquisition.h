@@ -2,6 +2,15 @@
 #include <Arduino.h>
 #include <ArduinoJson.h>
 #include "Registers.h"
+#include "BuildProfile.h"
+
+// UART0 remains the local serial bridge. The C6 has only two HP UARTs.
+// Serial2 on that chip is a low-power UART with different pin constraints.
+#ifdef SUNRAIL_C6
+inline decltype(Serial1) &victronPort() { return Serial1; }
+#else
+inline decltype(Serial2) &victronPort() { return Serial2; }
+#endif
 #include "Energy.h"
 #include "ChargerControl.h"
 #include "BmsControl.h"
@@ -200,8 +209,8 @@ struct Acquisition {
     tickBattery(bmsEnabled, millis());
 #endif
     control.valid(uptimeMs(), armed);
-    while (Serial2.available()) {
-      int r = decoder.feed(Serial2.read());
+    while (victronPort().available()) {
+      int r = decoder.feed(victronPort().read());
       if (r < 0)
         ve.bad++;
       if (r != 1) continue;
@@ -243,23 +252,24 @@ struct Acquisition {
                                        (bmsEnabled && pack.series==4 && pack.fets<=3)), buf);
         if (request) {
           if (control.step == ChargerControl::Write) settingSample(control.id(),-1);
-          Serial2.print(request);
+          victronPort().print(request);
         }
         return;
       }
 #endif
       waiting = nextId();
       if (waiting == 1)
-        Serial2.print(":154\n");
+        victronPort().print(":154\n");
       else if (waiting == 4)
-        Serial2.print(":451\n");
+        victronPort().print(":451\n");
       else if (waiting) {
         char req[12];
         get(req, waiting);
-        Serial2.print(req);
+        victronPort().print(req);
       }
     }
   }
+#ifndef SUNRAIL_VICTRON
   void tickBattery(bool bmsEnabled, uint32_t now) {
     if (!bmsEnabled)
       return;
@@ -309,6 +319,7 @@ struct Acquisition {
       Serial1.write(request, sizeof request);
     }
   }
+#endif
   void live(JsonObject o) {
     o["ok"] = veOK();
     for (int i = 0; i < NR; i++) {

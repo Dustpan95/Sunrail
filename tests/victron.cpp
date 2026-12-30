@@ -3,6 +3,13 @@
 #include <iostream>
 #include <string>
 using std::string;
+static auto &unusedPort(){
+#ifdef SUNRAIL_C6
+  return Serial2;
+#else
+  return Serial1;
+#endif
+}
 static string frame(int cmd,std::initializer_list<int> bytes) {
   char s[5];
   int sum=0x55-cmd;
@@ -23,10 +30,10 @@ static void solo(uint16_t pid,bool padded,bool enable,bool eligible) {
   int writes=0;
   auto step=[&](string reply) {
     clockMs+=80;
-    Serial2.input(reply);Serial2.sent.clear();bus.tick(false,true);
-    assert(Serial1.sent.empty());
-    if(Serial2.sent.find(":8")==0)writes++;
-    return Serial2.sent;
+    victronPort().input(reply);victronPort().sent.clear();bus.tick(false,true);
+    assert(unusedPort().sent.empty());
+    if(victronPort().sent.find(":8")==0)writes++;
+    return victronPort().sent;
   };
   const auto id=padded?frame(1,{0,pid&255,pid>>8,255}):frame(1,{pid&255,pid>>8});
   const auto target=enable?1:4;
@@ -60,21 +67,25 @@ int main(){
   }
   // A controller plugged in late must not wait for the quarter-hour rescan.
   Serial1=Serial2=FakePort{};Acquisition bus;clockMs=100;
-  for(int n=0;n<450;n++){
+  // Two hours offline, then restore on the same UART. Include millis wrap.
+  clockMs=(1ULL<<32)-15000;
+  constexpr int reconnect=250+7200000/70;
+  for(int n=0;n<reconnect+190;n++){
     clockMs+=70;
-    if (n>=160&&n<250&&bus.waiting) {
-      if(bus.waiting==1)Serial2.input(frame(5,{0x70,0x41}));
-      else if(bus.waiting==4)Serial2.input(frame(1,{0x56,0xa0}));
+    if (((n>=160&&n<250)||n>=reconnect)&&bus.waiting) {
+      if(bus.waiting==1)victronPort().input(frame(5,{0x70,0x41}));
+      else if(bus.waiting==4)victronPort().input(frame(1,{0x56,0xa0}));
       else for (auto r:regs)if(bus.waiting==r.id) {
         int l=r.id&255,h=r.id>>8;
-        Serial2.input(r.width==4?frame(7,{l,h,0,1,0,0,0}):
+        victronPort().input(r.width==4?frame(7,{l,h,0,1,0,0,0}):
                       r.width==2?frame(7,{l,h,0,1,0}):frame(7,{l,h,0,1}));
       }
     }
-    Serial2.sent.clear();bus.tick(false,false);
-    assert(Serial1.sent.empty()&&Serial2.sent.find(":8")!=0);
+    victronPort().sent.clear();bus.tick(false,false);
+    assert(unusedPort().sent.empty()&&victronPort().sent.find(":8")!=0);
+    if(n==reconnect-1)assert(!bus.veOK()&&!bus.product&&!bus.firmware);
     if(n==249)assert(bus.veOK()&&bus.product==0xa056&&bus.firmware==0x4170);
   }
-  assert(!bus.veOK()&&!bus.product&&!bus.firmware);
-  std::cout<<"Victron-only: 12 switch cycles, 20 unsupported-ID blocks, short/padded identity, delayed hookup, timeout, silent JBD and zero automatic writes passed.\n";
+  assert(bus.veOK()&&bus.product==0xa056&&bus.firmware==0x4170);
+  std::cout<<"Victron-only: 12 switch cycles, 20 unsupported-ID blocks, short/padded identity, delayed hookup, 2h outage and recovery over wrap, silent JBD and zero automatic writes passed.\n";
 }

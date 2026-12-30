@@ -7,6 +7,16 @@
 #include "PlantConfig.h"
 #include <memory>
 #include <new>
+// Keep the USB and UART0 consoles separate from the VE.Direct port.
+// Prefer native USB when the host opens it. Never echo a password on both.
+#if defined(SUNRAIL_C6) && defined(ARDUINO_ARCH_ESP32)
+inline Stream &localConsole() {
+  if (Serial || Serial.available()) return Serial;
+  return Serial0;
+}
+#else
+inline decltype(Serial) &localConsole() { return Serial; }
+#endif
 struct Config {
   PlantConfig plant;
   char name[33] = "Solar station", ssid[33] = "", wifiKey[64] = "",
@@ -28,11 +38,16 @@ struct Config {
       if(i%3==2 ? m[i]!=':' : !isxdigit((unsigned char)m[i])) return false;
     return true;
   }
+#elif defined(SUNRAIL_C6)
+  int vrx=20, vtx=21, brx=-1, btx=-1;
 #else
   int vrx = 16, vtx = 17, brx = 26, btx = 27;
 #endif
 #ifdef SUNRAIL_VICTRON
   Config() {
+#ifdef SUNRAIL_C6
+    relayPin=-1;
+#endif
     bms=false;
     strlcpy(name,"Sunrail - Victron",sizeof name);
     strlcpy(topic,"sunrail-bench",sizeof topic);
@@ -229,6 +244,12 @@ struct Config {
         plant.outputs() || plant.i2c() || plant.shed || plant.feedback || plant.meters ||
         plant.probes || plant.modbus || plant.ackRegister || plant.auxRemote) return false;
 #endif
+#ifdef SUNRAIL_C6
+    // These six header pins avoid flash, USB, UART0, BOOT and JTAG.
+    if (!o["vrx"].is<int>() || !o["vtx"].is<int>() ||
+        vrx<18 || vrx>23 || vtx<18 || vtx>23 || vrx==vtx ||
+        brx!=-1 || btx!=-1 || relayPin!=-1 || relayLow) return false;
+#else
     int pins[] = {vrx, vtx, brx, btx, relayPin};
     for (int i = 0; i < 5; i++) {
       bool safe = false;
@@ -243,6 +264,7 @@ struct Config {
         if (pins[i] == pins[j])
           return false;
     }
+#endif
 #endif
     return *name && *topic && *topic != '/' &&
            topic[strlen(topic) - 1] != '/' && !strpbrk(topic, "+# ") &&
@@ -261,6 +283,8 @@ struct Config {
   static const char *storageKey() {
 #ifdef SUNRAIL_WIRED
     return "v3wired";
+#elif defined(SUNRAIL_C6)
+    return "c6ve";
 #elif defined(SUNRAIL_VICTRON)
     return "veonly";
 #else
@@ -296,8 +320,9 @@ struct Config {
     if (!next.store())
       return false;
     *this = next;
-    Serial.printf("Save setup Wi-Fi key: %s\n", apKey);
-    Serial.printf("Save your new web login: admin / %s\n", admin);
+    auto &console=localConsole();
+    console.printf("Save setup Wi-Fi key: %s\n", apKey);
+    console.printf("Save your new web login: admin / %s\n", admin);
     return true;
   }
   bool load(bool pending = false) {
@@ -312,7 +337,7 @@ struct Config {
     size_t size = 0;
     const char *key=storageKey();
     rc = nvs_get_str(h, key, nullptr, &size);
-#if defined(SUNRAIL_WIRED) || defined(SUNRAIL_VICTRON)
+#if defined(SUNRAIL_WIRED) || (defined(SUNRAIL_VICTRON) && !defined(SUNRAIL_C6))
     const bool migrate=rc==ESP_ERR_NVS_NOT_FOUND;
     if(migrate){
       key="config";
@@ -332,7 +357,7 @@ struct Config {
     Config next;
     const char *record = json.get();
     if (deserializeJson(doc, record)) return false;
-#ifdef SUNRAIL_VICTRON
+#if defined(SUNRAIL_VICTRON) && !defined(SUNRAIL_C6)
     // Import the earlier WROOM without writing its record. Never import output
     // assignments or a BMS session. Keep broker TLS and access credentials.
     if(migrate){
@@ -369,7 +394,7 @@ struct Config {
       next.newAccessKey();
       if (!next.store())
         return false;
-      Serial.printf("Save setup Wi-Fi key: %s\n", next.apKey);
+      localConsole().printf("Save setup Wi-Fi key: %s\n", next.apKey);
     }
     *this = next;
     return true;

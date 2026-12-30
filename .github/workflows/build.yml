@@ -4,6 +4,8 @@ permissions:
   contents: read
 jobs:
   platformio:
+    env:
+      PLATFORMIO_SETTING_ENABLE_TELEMETRY: 'false'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -14,7 +16,7 @@ jobs:
         run: |
           pip install platformio==6.1.19 amqtt==0.11.3 paho-mqtt==2.1.0 playwright
           python -m playwright install --with-deps chromium
-      - name: Compile all three environments
+      - name: Compile all four environments
         run: python tools/ide_build.py all
       - name: Verify profiles, telemetry, controls, loopback MQTT and OTA failures
         run: sh tools/test.sh

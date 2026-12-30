@@ -3,7 +3,7 @@ set -eu
 cd "$(dirname "$0")/.."
 out=$(mktemp -d)
 trap 'rm -rf "$out"' EXIT
-for profile in esp32-wroom-victron esp32-wroom-full heltec-v3; do
+for profile in esp32-wroom-victron esp32-wroom-full heltec-v3 esp32-c6-victron; do
   python3 tools/package.py "$profile"
 done
 PYTHONPATH=. python3 tests/layout.py
@@ -13,6 +13,9 @@ run() {
   c++ -O2 "$@" -std=c++14 -Wall -Wextra ${TEST_CXXFLAGS:-} -Itests/stubs -Iinclude -Isrc -I.pio/libdeps/esp32-wroom-full/ArduinoJson/src "tests/$test.cpp" -o "$out/$label" -lcrypto
   "$out/$label"
 }
+run c6cfg profile -DSUNRAIL_VICTRON -DSUNRAIL_C6
+run c6vic victron -DSUNRAIL_VICTRON -DSUNRAIL_C6
+run c6ota ota -DSUNRAIL_VICTRON -DSUNRAIL_C6
 run wrfull profile -DSUNRAIL_FULL
 run wrvic profile -DSUNRAIL_VICTRON
 for t in wired wire charger outputs plant schedule energy telemetry config provisioning victron; do run "$t" "$t"; done

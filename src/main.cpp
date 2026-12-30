@@ -3,11 +3,14 @@
 #include "Config.h"
 #include "EnergyStore.h"
 #include "Remote.h"
+#ifndef SUNRAIL_VICTRON
 #include "BoardIO.h"
 #include "Modbus.h"
+#endif
 #include "Trust.h"
 #include <driver/gpio.h>
 #include <esp_timer.h>
+#include <esp_arduino_version.h>
 #include <esp_sntp.h>
 #include <sys/time.h>
 #include <time.h>
@@ -44,12 +47,15 @@ uint32_t openedAt = 0;
 DNSServer dns;
 Firmware ota;
 Relay relay;
+#ifndef SUNRAIL_VICTRON
 BoardIO hardware;
 Modbus registers;
+#endif
 Trust trust;
 std::atomic<bool> rtcUpdate{false},timeReady{false};
 std::atomic<bool> synced{false};
 Remote remote;
+#ifndef SUNRAIL_VICTRON
 esp_timer_handle_t releaseTimer = nullptr;
 void setupRelay() {
   if (!cfg.relayMode || ota.pending) return;
@@ -75,6 +81,19 @@ void setupRelay() {
     };
   }
   relay.ready = true;
+}
+#endif
+void releaseAccessories() {
+#ifndef SUNRAIL_VICTRON
+  hardware.allOff();
+#endif
+}
+bool rtcSeeded() {
+#ifdef SUNRAIL_VICTRON
+  return false;
+#else
+  return hardware.rtcSeed;
+#endif
 }
 bool canUpload() {
 #if defined(SUNRAIL_HELTEC) && !defined(SUNRAIL_WIRED)
@@ -188,7 +207,7 @@ void commandTick() {
 void diag(JsonObject o) {
   o["tls"]=bool(cfg.plant.tls);
   o["ca_set"]=bool(*trust.pem);
-  o["clock_source"]=synced.load()?"ntp":hardware.rtcSeed?"rtc":"waiting";
+  o["clock_source"]=synced.load()?"ntp":rtcSeeded()?"rtc":"waiting";
   o["remote"] = cfg.remote;
   o["refused"] = remote.refused;
   relay.report(cfg,o.createNestedObject("relay"));
@@ -329,7 +348,7 @@ void uploadPart(HTTPRaw &part) {
       ota.abort("Maintenance AP and login required.");
       return;
     }
-    hardware.allOff();
+    releaseAccessories();
     ota.begin(http.clientContentLength());
   } else if (part.status == RAW_ABORTED)
     ota.abort("Upload cancelled.");
@@ -362,12 +381,21 @@ void endUpload() {
 // for multipart requests, whose upload buffers have a different type.
 class UpdateHandler final : public RequestHandler {
 public:
+#if ESP_ARDUINO_VERSION_MAJOR >= 3
+  bool canHandle(WebServer &, HTTPMethod method, const String &url) override {
+    return method == HTTP_POST && url == "/api/ota";
+  }
+  bool canRaw(WebServer &, const String &url) override { return url == "/api/ota"; }
+  void raw(WebServer &, const String &, HTTPRaw &part) override { uploadPart(part); }
+  bool handle(WebServer &, HTTPMethod, const String &) override {
+#else
   bool canHandle(HTTPMethod method, String url) override {
     return method == HTTP_POST && url == "/api/ota";
   }
   bool canRaw(String url) override { return url == "/api/ota"; }
   void raw(WebServer &, String, HTTPRaw &part) override { uploadPart(part); }
   bool handle(WebServer &, HTTPMethod, String) override {
+#endif
     endUpload();
     return true;
   }
@@ -425,6 +453,7 @@ void setupWeb() {
     relay.history(d.to<JsonArray>());
     respond(d);
   });
+#ifndef SUNRAIL_VICTRON
   http.on("/api/journal",HTTP_GET,[]{
     if(!auth())return;
     DynamicJsonDocument d(6144);
@@ -434,6 +463,7 @@ void setupWeb() {
     if(relay.framOK && offset>=0 && offset<1023)hardware.journal.page(rows,offset);
     respond(d);
   });
+#endif
 #if !defined(SUNRAIL_HELTEC) || defined(SUNRAIL_WIRED)
   http.on("/api/ca",HTTP_POST,[]{
     if(!auth(true))return;
@@ -619,7 +649,7 @@ void setupWeb() {
       http.send(500, "text/plain", "Flash write failed");
       return;
     }
-    hardware.allOff();
+    releaseAccessories();
     http.send(200, "text/plain", "Saved. Rebooting. Check USB for the new IP.");
     rebootAt = millis();
   });
@@ -637,17 +667,17 @@ void fallback() {
   ap = WiFi.mode(WIFI_AP_STA) && WiFi.softAP(node.c_str(), cfg.apKey);
   if (!ap) {
     WiFi.mode(WIFI_STA);
-    Serial.println("AP start failed. Retrying.");
+    localConsole().println("AP start failed. Retrying.");
     return;
   }
   dns.setTTL(0);
   dns.start(53, "*", WiFi.softAPIP());
-  Serial.printf("Setup network %s at http://192.168.4.1/\n", node.c_str());
+  localConsole().printf("Setup network %s at http://192.168.4.1/\n", node.c_str());
 }
 void button() {
   static uint32_t pressed = 0;
   static bool held = false;
-  if (digitalRead(0)) {
+  if (digitalRead(sunrail::BootPin)) {
     pressed = 0;
     held = false;
     return;
@@ -661,11 +691,11 @@ void button() {
     gate.challenge = 0;
     WiFi.setAutoReconnect(false);
     WiFi.disconnect(false, false);
-    Serial.println("Maintenance enabled for 10 minutes. Release BOOT.");
+    localConsole().println("Maintenance enabled for 10 minutes. Release BOOT.");
   }
 }
 void restartGateway() {
-  relay.release();hardware.allOff();
+  relay.release();releaseAccessories();
   if (cfg.bms && !ota.pending) energyStore.save(bus.energy, uptimeMs(), true);
   ESP.restart();
 }
@@ -675,7 +705,7 @@ void network() {
   if (ap)
     dns.processNextRequest();
   if (maintenance && !sunrail::openWindow(true, millis(), openedAt)) {
-    if (!digitalRead(0)) return;
+    if (!digitalRead(sunrail::BootPin)) return;
     // Preserve an explicitly armed schedule when the local console closes.
     if (cfg.schedule && !rebootAt && !ota.pending && !ota.receiving && !ota.ready) {
       maintenance = false;
@@ -698,7 +728,7 @@ void network() {
   if (action.joined) {
     sntp_set_time_sync_notification_cb([](struct timeval *) { synced=true;rtcUpdate=true; });
     configTzTime(zones[cfg.timeZone], cfg.ntp);
-    Serial.printf("Dashboard http://%s or http://%s.local\n",
+    localConsole().printf("Dashboard http://%s or http://%s.local\n",
                   WiFi.localIP().toString().c_str(), node.c_str());
     if (MDNS.begin(node.c_str()))
       MDNS.addService("http", "tcp", 80);
@@ -707,15 +737,24 @@ void network() {
     WiFi.reconnect();
 }
 void setup() {
+#ifdef SUNRAIL_C6
+  Serial0.begin(115200);
+#endif
   Serial.begin(115200);
+#ifdef SUNRAIL_C6
+  // Give the HWCDC host time to enumerate before printing the first login.
+  // Never wait indefinitely on a headless or USB-to-UART installation.
+  for (int i=0; i<150 && !Serial; ++i) delay(10);
+#else
   delay(900);
-  pinMode(0, INPUT_PULLUP);
+#endif
+  pinMode(sunrail::BootPin, INPUT_PULLUP);
   ota.boot();
   WiFi.persistent(false);
   WiFi.mode(WIFI_STA);
   configReady = cfg.load(ota.pending);
   if (!configReady) {
-    Serial.println("Settings unavailable. UARTs and web disabled. Check NVS and restart.");
+    localConsole().println("Settings unavailable. UARTs and web disabled. Check NVS and restart.");
     WiFi.mode(WIFI_OFF);
     return;
   }
@@ -728,13 +767,13 @@ void setup() {
   node = "sunrail-" + WiFi.macAddress().substring(9);
   node.replace(":", "");
   node.toLowerCase();
-  Serial.printf("%s | Type RESET-LOGIN + Enter to regenerate admin login.\n",
+  localConsole().printf("%s | Type RESET-LOGIN + Enter to regenerate admin login.\n",
                 node.c_str());
-  Serial.printf("Sunrail %s / %s\n", sunrail::Version, sunrail::Profile);
-  Serial2.begin(19200, SERIAL_8N1, cfg.vrx, cfg.vtx);
+  localConsole().printf("Sunrail %s / %s\n", sunrail::Version, sunrail::Profile);
+  victronPort().begin(19200, SERIAL_8N1, cfg.vrx, cfg.vtx);
 #if defined(SUNRAIL_HELTEC) && !defined(SUNRAIL_WIRED)
   heltec::start(cfg);
-#else
+#elif !defined(SUNRAIL_VICTRON)
   if (cfg.bms)
     Serial1.begin(9600, SERIAL_8N1, cfg.brx, cfg.btx);
 #endif
@@ -744,7 +783,9 @@ void setup() {
   }
   bus.identifyBms = cfg.bms;
   trust.load();
+#ifndef SUNRAIL_VICTRON
   setupRelay();
+#endif
   network();
   setupWeb();
   if (*cfg.host) {
@@ -766,23 +807,24 @@ void loop() {
   }
   static String input;
   static bool tooLong=false;
-  while (Serial.available()) {
-    char c = Serial.read();
+  auto &console=localConsole();
+  while (console.available()) {
+    char c = console.read();
     if (c == '\r' || c == '\n') {
 #ifdef SUNRAIL_MESH
       if (!tooLong && input.startsWith("MESH-")) {
         if(air::provision(input.c_str())){
-          Serial.println("Radio settings stored. Restarting.");
+          localConsole().println("Radio settings stored. Restarting.");
           delay(100);
           restartGateway();
-        }else Serial.println("Invalid radio settings or storage failure.");
+        }else localConsole().println("Invalid radio settings or storage failure.");
       }
 #endif
       if (!tooLong && input == "RESET-LOGIN") {
         if (ota.pending || rebootAt || bus.writing())
-          Serial.println("Wait for boot confirmation or restart.");
+          localConsole().println("Wait for boot confirmation or restart.");
         else if (!cfg.resetKey())
-          Serial.println("NVS error. Login reset failed.");
+          localConsole().println("NVS error. Login reset failed.");
         else {
           delay(300);
           restartGateway();
@@ -794,8 +836,10 @@ void loop() {
       input += c;
     else tooLong=true;
   }
+#ifndef SUNRAIL_VICTRON
   if (!ota.pending && cfg.relayMode && !relay.ready && !relay.drive) setupRelay();
   if(!hardware.initialized && !ota.pending)hardware.begin(cfg.plant,relay);
+#endif
 #if defined(SUNRAIL_HELTEC) && !defined(SUNRAIL_WIRED)
   heltec::receive(bus);
   if(cfg.inputs) {
@@ -825,20 +869,26 @@ void loop() {
   static uint32_t lastMeter = 0;
   if (millis() - lastMeter >= 100) {
     lastMeter = millis();
+    timeval tv{};
+    gettimeofday(&tv, nullptr);
+#ifndef SUNRAIL_VICTRON
     bool paused=ota.pending || ota.receiving || ota.ready || rebootAt;
     if(hardware.initialized && !paused)hardware.read(cfg.plant,relay,bus,rtcUpdate.exchange(false));
     timeReady=synced.load() || hardware.rtcSeed;
     relay.sample(cfg,bus,paused,relay.active.load(),relay.resume);
     hardware.drive(relay,paused);
     if(!paused)hardware.journal.save(relay,bus);
-    timeval tv{};
-    gettimeofday(&tv, nullptr);
     relay.tick(cfg, bus, tv.tv_sec, timeReady.load(),
                maintenance || ota.pending || ota.receiving || ota.ready || rebootAt);
+#else
+    timeReady=synced.load();
+#endif
     bus.meterTick(uint64_t(tv.tv_sec) * 1000 + tv.tv_usec / 1000);
   }
+#ifndef SUNRAIL_VICTRON
   registers.run(WiFi.isConnected() && !ap && !maintenance && !ota.pending &&
                 !ota.receiving && !ota.ready && !rebootAt,cfg,bus,relay);
+#endif
   commandTick();
   publishTick();
   if (cfg.bms && !ota.pending && !ota.receiving && !ota.ready)
@@ -846,7 +896,7 @@ void loop() {
   http.handleClient();
   ota.service((ap || WiFi.isConnected()) && ESP.getFreeHeap() > 30000 &&
               brokerState.load() != -9);
-  if (rebootAt && millis() - rebootAt > 1200 && digitalRead(0))
+  if (rebootAt && millis() - rebootAt > 1200 && digitalRead(sunrail::BootPin))
     restartGateway();
   delay(1);
 }

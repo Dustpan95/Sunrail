@@ -5,6 +5,7 @@ from pathlib import Path
 import esptool.cmds as api
 import esp32backup as b
 from esptool.targets.esp32 import ESP32ROM
+from esptool.targets.esp32c6 import ESP32C6ROM
 from serial.tools import list_ports
 
 # The transport is simulated. The size lookup, read command, file checks and
@@ -50,6 +51,26 @@ class Test(unittest.TestCase):
         self.assertEqual(b.verify(a)['sha256'],b.digest(image))
         self.assertEqual((a/b.FILENAME).read_bytes(),image)
         self.assertNotEqual(a,b.save(data,self.d,'test'))
+    def test_c6_backup(self):
+        self.rom.CHIP_NAME=ESP32C6ROM.CHIP_NAME
+        self.rom.id=0x1740ef
+        data=bytearray(image*2)
+        data[0]=0xe9
+        data[0x8000:0x8002]=bytes((0xaa,0x50))
+        self.rom.data=[bytes(data)]*2
+        result=self.read()
+        self.assertEqual(self.rom.req,[(0,8*b.MIB)]*2)
+        path=b.save(result,self.d,'test',self.rom.CHIP_NAME)
+        info=b.verify(path)
+        self.assertEqual(info['chip'],'ESP32-C6')
+        self.assertTrue(info['boot_header_at_0x0'] and info['partition_magic_at_0x8000'])
+        self.assertTrue(path.name.startswith('ESP32-C6-'))
+        self.assertEqual(info['boot_offset'],0)
+    def test_c6_protection(self):
+        self.rom.CHIP_NAME=ESP32C6ROM.CHIP_NAME
+        self.rom.get_secure_boot_enabled=lambda:True
+        self.assertRaisesRegex(ValueError,'Protected',self.read)
+        api.run_stub.assert_not_called()
     def test_size_is_detected(self):
         self.rom.id=0x1740ef
         self.rom.data=[image*2]*2
@@ -108,4 +129,5 @@ class Test(unittest.TestCase):
     def test_signatures(self):
         for method in ('get_secure_boot_enabled','get_flash_encryption_enabled','change_baud','read_flash','hard_reset'):
             self.assertTrue(hasattr(ESP32ROM,method))
+            self.assertTrue(hasattr(ESP32C6ROM,method))
 if __name__=='__main__':unittest.main(verbosity=2)

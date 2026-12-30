@@ -16,7 +16,11 @@ struct Trust {
     mbedtls_x509_crt cert;
     mbedtls_x509_crt_init(&cert);
     bool valid=mbedtls_x509_crt_parse(&cert,(const unsigned char*)s.c_str(),s.length()+1)==0 &&
+#if defined(SUNRAIL_C6)
+               mbedtls_x509_crt_get_ca_istrue(&cert) == 1 && !cert.next;
+#else
                cert.ca_istrue && !cert.next;
+#endif
     mbedtls_x509_crt_free(&cert);
     nvs_handle_t h;
     if(!valid || nvs_open("sunrail",NVS_READWRITE,&h)!=ESP_OK)return false;

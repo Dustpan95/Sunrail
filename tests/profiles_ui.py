@@ -10,9 +10,10 @@ with sync_playwright() as pw:
     br=pw.chromium.launch(executable_path=os.environ.get("CHROME_PATH"))
     for name,(tag,chip,size,_) in PROFILES.items():
         print("Testing",name)
-        wired=bool(chip)
+        wired=chip==9
+        c6=chip==13
         full=not name.endswith("victron")
-        pins=(4,5,6,7) if wired else (16,17,26,27)
+        pins=(4,5,6,7) if wired else (20,21,-1,-1) if c6 else (16,17,26,27)
         page=br.new_page(viewport={"width":390,"height":810})
         errors,saves,posts=[],[],[]
         page.on("pageerror",lambda err: errors.append(str(err)))
@@ -30,7 +31,7 @@ with sync_playwright() as pw:
                 return route.fulfill(body="Saved")
             if path=="config":
                 reply=dict(**base,bms=full,vrx=pins[0],vtx=pins[1],brx=pins[2],btx=pins[3],topic="solar",
-                           port=1883,period=5,timeZone=0,sunday=True,limitCap=0,relayPin=47 if wired else 25,
+                           port=1883,period=5,timeZone=0,sunday=True,limitCap=0,relayPin=47 if wired else -1 if c6 else 25,
                            relayMode=0,relayLow=wired,pulseMs=500,offMinute=60,onMinute=240,restartSoc=25,
                            ntp="clock.example",inverterEfficiency=90,ssid="",host="",user="")
             if path=="live":
@@ -57,15 +58,31 @@ with sync_playwright() as pw:
             page.click("#install")
             page.wait_for_function('document.querySelector("#toast").textContent.includes("Wrong OTA profile")')
             page.evaluate('document.querySelector("#toast").textContent=""')
+        # A large package for the correct profile still cannot be uploaded.
+        page.set_input_files("#image", {"name":"oversize.sru","mimeType":"application/octet-stream",
+                                        "buffer":tag+bytes(size+49-len(tag))})
+        page.click("#install")
+        page.wait_for_function('document.querySelector("#toast").textContent.includes("exceeds")')
+        assert not posts
+        if c6:
+            assert "ESP32-C6" in page.locator("body").inner_text()
+            for k in ["vrx","vtx"]:
+                assert page.locator(f"[name={k}] option").all_text_contents()==[str(i) for i in range(18,24)]
+            page.select_option("[name=vrx]","21")
+            page.click("form [type=submit]")
+            page.wait_for_function('document.querySelector("#toast").textContent.includes("different GPIOs")')
+            assert not posts
+            page.select_option("[name=vtx]","22")
+            pins=(21,22,-1,-1)
         page.fill("[name=name]","Station")
         page.click("form [type=submit]")
         page.wait_for_timeout(300)
         assert not errors and posts==["config"],(errors,posts,page.locator("#toast").text_content())
         obj=saves[0]
-        assert obj["name"]=="Station" and obj["bms"]==full
+        assert obj["profile"]==name and obj["name"]=="Station" and obj["bms"]==full
         assert [obj[k] for k in ("vrx","vtx","brx","btx")]==list(pins)
         assert not any(obj[k] for k in ("bmsWrite","veWrite","remote","relayMode","relayWrite","limitCap"))
         assert not obj["plant"]["heater"] and not obj["plant"]["probes"]
-        print("Passed settings save, controls and both foreign OTA rejections",name)
+        print("Passed settings save, controls and all foreign OTA rejections",name)
         page.close()
     br.close()
