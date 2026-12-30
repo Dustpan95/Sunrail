@@ -60,6 +60,33 @@ static void configuration(){
   Config next;assert(next.load() && next.plant.ambient && next.plant.outputs() && next.relayMode==1);
   std::cout<<"Wired pin budget, config locks and NVS round trip passed.\n";
 }
+static void migration(){
+  DynamicJsonDocument old(8192);
+  assert(!deserializeJson(old,wiredRecord));
+  old.remove("wired");
+  old["brx"]=-1;old["btx"]=-1;old["bleMac"]="";old["inputs"]=true;
+  old["bleType"]=0;old["bms"]=false;PlantConfig legacy;legacy.oled=1;
+  legacy.write(old["plant"].to<JsonObject>());old["plant"].remove("ambient");
+  old["relayMode"]=0;old["relayPin"]=25;old["relayLow"]=false;
+  old["name"]="Heltec legacy";old["ssid"]="simulated";
+  old["inverterEfficiency"]=88;
+  wiredRecord.clear();saved.clear();serializeJson(old,saved);
+  const auto original=saved;
+  Config c;
+  assert(!c.load(true));
+  failRead=true;assert(!c.load());failRead=false;
+  assert(c.load() && !c.bms && !c.relayMode && !c.plant.outputs());
+  assert(c.brx==6 && c.btx==7 && c.relayPin==47 && c.relayLow);
+  assert(c.inverterEfficiency==88 && !strcmp(c.ssid,"simulated"));
+  assert(!strcmp(c.name,"Heltec legacy") && saved==original && wiredRecord.empty());
+  c.bms=true;
+  failCommit=true;assert(!c.store() && saved==original && wiredRecord.empty());
+  failCommit=false;assert(c.store() && !wiredRecord.empty() && saved==original);
+  Config next;assert(next.load() && next.bms && !strcmp(next.admin,c.admin));
+  wiredRecord="invalid";
+  assert(!next.load() && saved==original && handles==0);
+  std::cout<<"Legacy migration, failed save and separate wired key passed.\n";
+}
 static void sensors(){
   wired::ProbeBus probes;
   ThermBus w;
@@ -125,7 +152,7 @@ static void interlock(){
   std::cout<<"SPST, reserved restart, remote bypass, cold protection and all four relay paths passed.\n";
 }
 int main(){
-  configuration();sensors();interlock();
+  configuration();migration();sensors();interlock();
   Acquisition a;
   for(int i=0;i<2048;i++){
     clockMs+=680;a.tick(true,true);

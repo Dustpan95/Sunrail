@@ -8,7 +8,8 @@ inline void strlcpy(char *p, const char *s, size_t n) {
   p[n - 1] = 0;
 }
 static String saved, staged, blob, pendingBlob;
-static bool writingBlob;
+static bool writingBlob, writingWired;
+static String wiredRecord;
 using nvs_handle_t = unsigned;
 constexpr int ESP_OK = 0, ESP_ERR_NVS_NOT_FOUND = 1;
 constexpr int NVS_READWRITE = 2, NVS_READONLY = 3;
@@ -22,21 +23,23 @@ inline int nvs_open(const char *, int mode, nvs_handle_t *h) {
   *h = ++handles;
   return ESP_OK;
 }
-inline int nvs_get_str(nvs_handle_t, const char *, char *out, size_t *size) {
-  if (saved.empty())
+inline int nvs_get_str(nvs_handle_t, const char *key, char *out, size_t *size) {
+  const auto &record = strcmp(key, "v3wired")==0 ? wiredRecord : saved;
+  if (record.empty())
     return ESP_ERR_NVS_NOT_FOUND;
-  if (out && (failRead || *size < saved.size() + 1))
+  if (out && (failRead || *size < record.size() + 1))
     return -1;
-  *size = saved.size() + 1;
+  *size = record.size() + 1;
   if (out)
-    memcpy(out, saved.c_str(), *size);
+    memcpy(out, record.c_str(), *size);
   return ESP_OK;
 }
-inline int nvs_set_str(nvs_handle_t, const char *, const char *s) {
+inline int nvs_set_str(nvs_handle_t, const char *key, const char *s) {
   ++writes;
   if (failSet)
     return -1;
   writingBlob = false;
+  writingWired = strcmp(key, "v3wired")==0;
   staged = s;
   return ESP_OK;
 }
@@ -58,6 +61,7 @@ inline int nvs_commit(nvs_handle_t) {
   if (failCommit)
     return -1;
   if (writingBlob) blob = pendingBlob;
+  else if(writingWired) wiredRecord = staged;
   else saved = staged;
   return ESP_OK;
 }

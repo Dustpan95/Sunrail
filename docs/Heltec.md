@@ -26,7 +26,7 @@ Use **one ADuM1201** with independent supplies for each side. It replaces the co
 
 The two sides of each supply row are separate. **Do not jumper the grounds or supply rails together.** Fit a 100 nF ceramic capacitor at each supply pair and a 10 kΩ pull-up to 3V3 on the Heltec TX line. Check for components or shared grounds on assembled modules. Pin 4 of VE.Direct only powers the charger side of the isolator. Check the total including any LEDs against [Victron's limit](https://www.victronenergy.com/live/vedirect_protocol:faq) of 10 mA average and 20 mA for 5 ms. Never power the Heltec from that port.
 
-Check for advancing valid frame counters in Diagnostics. Compare PV voltage, power, charger output current and available temperature data with VictronConnect. History fills incrementally. The second ADuM1201 is a spare with this Bluetooth build. It would only be needed for a future wired BMS profile after verifying the BMS interface supply and logic levels.
+Check for advancing valid frame counters in Diagnostics. Compare PV voltage, power, charger output current and available temperature data with VictronConnect. History fills incrementally. The second ADuM1201 is a spare with this Bluetooth build. The [wired build](Heltec-Wired.md) uses both modules after verifying the BMS interface supply and logic levels.
 
 ## Eight optional feedback inputs
 

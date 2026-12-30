@@ -2,6 +2,8 @@
 
 **[Heltec V3 · Wired controller](docs/Heltec-Wired.md)** · Isolated VE.Direct and JBD UARTs, four relay channels, two shared-bus probes and a local heater permissive. The [Bluetooth monitor](docs/Heltec.md) remains a separate build.
 
+**[Print the Heltec enclosure](enclosure/)** · 3MF files, fit checks, hardware and editable CAD.
+
 **Experimental hardware branch** · [Board builds, I/O allocation, temperature roles and Meshtastic](docs/FieldBench.md). The release information below describes main.
 
 

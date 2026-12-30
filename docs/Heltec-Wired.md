@@ -4,6 +4,8 @@ Experimental ESP32-S3 target for the **WiFi LoRa 32 V3**. Check the actual revis
 
 Build with `pio run -e heltec_v3` or `pio run -e heltec_v3_mesh` for [optional outgoing radio reports](Heltec.md#optional-onboard-meshtastic-reports). Keep the original Bluetooth monitor with `pio run -e heltec_v3_ble`. Disconnect its MCP23017 and Bluetooth dongle before converting. Never install WROOM images or use a WROOM pin map on this device.
 
+[Printable enclosure and assembly guide](../enclosure/) · Check the button, switch and nut coupons first.
+
 ## Fixed wiring
 
 | Connection | GPIO from the Heltec perspective | At the equipment |
@@ -18,7 +20,7 @@ Build with `pio run -e heltec_v3` or `pio run -e heltec_v3_mesh` for [optional o
 
 GPIO39/41/42 use external JTAG pad functions as GPIO. Use a stock board without an external JTAG probe or eFuse remapping. This allocation leaves USB D−/D+ 19/20 alone, avoids battery sense GPIO1 and keeps OLED and LoRa pins dedicated. Check the [board guide](https://wiki.heltec.org/docs/devices/open-source-hardware/esp32-series/lora-32/wifi-lora-32-v3/Pin-diagram-guidance).
 
-Use two separate ADuM1201 modules. Each has 3V3 and logic GND at the controller and its own correctly matched, independently referenced supply at the field side. Follow [the VE.Direct pin map](Heltec.md#isolated-smartsolar-10030-port) for isolator A. For B, check the [Overkill manual](https://overkillsolar.com/support-downloads/) against the exact revision. JBD connector 1 VDD, 2 TX, 3 RX, 4 local ground. Confirm VDD, logic swing and available current first. A TTL designation does not establish VDD. Never put pack voltage on an isolator or bridge B− to C− through ground, USB, test leads or a power converter. Keep the ESP32 on a separately fused, BMS-protected supply independent of the inverter. Disconnect bench power paths before wiring.
+Use two separate ADuM1201 modules. Each has 3V3 and logic GND at the controller and its own correctly matched, independently referenced supply at the field side. Follow [the VE.Direct pin map](Heltec.md#isolated-smartsolar-10030-port) for isolator A. For B, check the [Overkill manual](https://overkillsolar.com/support-downloads/) against the exact revision. JBD connector 1 VDD, 2 TX, 3 RX, 4 local ground. Do not connect JBD VDD directly to VDD2 without measuring it first. The header may supply a voltage above the isolator rating. Verify logic swing, idle levels and current budget. Use a regulator referenced only to the BMS side if required. See [ADuM1201 Table 16](https://www.analog.com/media/en/technical-documentation/data-sheets/adum1200_1201.pdf). A TTL designation does not establish VDD. Never put pack voltage on an isolator or bridge B− to C− through ground, USB, test leads or a power converter. Keep the ESP32 on a separately fused, BMS-protected supply independent of the inverter. Disconnect bench power paths before wiring.
 
 ## Heater permissive
 
