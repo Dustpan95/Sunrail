@@ -10,7 +10,7 @@ import numpy as np
 W,D,H = 182.,118.,45.    # outside, excluding 3 mm lid
 T, FLOOR, L = 2.6, 3.2, 3.
 NUT, NUT_H, CLEAR = 7.45,3.75,4.6
-PILOT, TOGGLE, ANT = 2.75,6.45,6.65
+PILOT, TOGGLE = 2.75,6.45
 RX,RY = 127,51          # relay board centre
 RELAY = (73.,50.,18.5)    # purchased module envelope
 PITCH = (67.,44.5)       # verify on the actual board with Fit-relay
@@ -87,8 +87,7 @@ def bottom():
         cut.append(box(x,0,12, w,8,H))
     for x,w in [(42,11),(72,11)]:
         cut.append(box(x,D,13,w,8,H))
-    # Optional SMA bulkhead, rear wall
-    cut.append(cq.Solid.makeCylinder(ANT/2,8,(99,D-4,28),(0,1,0)))
+    # Stock LoRa antenna connects directly to the Heltec IPEX socket.
     return s.fuse(*add).clean().cut(*cut).clean()
 def cover():
     z=H+L
