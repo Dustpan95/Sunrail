@@ -12,8 +12,12 @@ T, FLOOR, L = 2.6, 3.2, 3.
 NUT, NUT_H, CLEAR = 7.45,3.75,4.6
 PILOT, TOGGLE, ANT = 2.75,6.45,6.65
 RX,RY = 127,51          # relay board centre
-PITCH = (70,50)         # reference dimples only, drill to match your PCB
-DRILL = False            # set True for pre-drilled 2.9 mm holes
+RELAY = (73.,50.,18.5)    # purchased module envelope
+PITCH = (67.,44.5)       # verify on the actual board with Fit-relay
+BORE = 3.1               # PCB clearance hole
+TRAVEL = 1.0             # extra length along Y on each base slot
+SHORT = (10.5,15.3)      # X width and Y length, header rows toward +/-Y
+GAP = .4                 # clearance per side
 EXITS = (98,117,136,155)
 AX = (30,62)            # isolated links
 HX,HY = 16,62           # left edge and centreline of Heltec
@@ -47,16 +51,36 @@ def saddle(x,y,w=18,length=23):
     # A horizontal tunnel under the module for 2.5 mm nylon lacing.
     return box(x,y,FLOOR-.1,w,length,6.1,1.8).cut(
         box(x,y,FLOOR+1.25,w+2,3.8,2.55))
+def short_mount(x,y):
+    # The centre land supports an insulated underside. Both end rows have
+    # solder relief. The rim stops the PCB moving under connector insertion.
+    a,b = SHORT[0]+2*GAP, SHORT[1]+2*GAP
+    rim=box(x,y,FLOOR-.1,a+3.6,b+3.6,8.3,1.6)
+    p=rim.cut(box(x,y,9.2,a,b,4),
+        box(x,y,FLOOR+1.25,a+5,3.8,2.55))
+    for side in [-1,1]:
+        p=p.cut(box(x,y+side*(b/2-1.95),6.1,a,3.9,7))
+    return p.clean()
+def slot(x,y):
+    if TRAVEL==0:return cyl(x,y,-1,BORE,10)
+    return (cq.Workplane("XY",origin=(x,y,-1)).slot2D(BORE+TRAVEL,BORE,90)
+            .extrude(10).val())
+def relay_gauge():
+    a,b,_=RELAY
+    return box(RX,RY,0,a,b,1.6,1).cut(box(RX,RY,-1,a-11,b-11,4,2),
+        *[cyl(x,y,-1,BORE,4) for x,y in pads]).clean()
+def isolator_gauge():
+    return joined(box(0,0,0,21,24,FLOOR,2),short_mount(0,0))
 def bottom():
     s=box(W/2,D/2,0,W,D,H,8).cut(box(W/2,D/2,FLOOR,W-2*T,D-2*T,H,5.4))
     add=[boss(x,y,H,1 if x<W/2 else -1) for x,y in corners]
-    add.extend(saddle(x,25) for x in AX)
+    add.extend(short_mount(x,25) for x in AX)
     add.extend(saddle(x,11,10,9) for x in EXITS)
     add.extend(saddle(x,100,10,9) for x in (42,72))
     cut=[]
     for x,y in pads:
         add.append(box(x,y,FLOOR-.2,15,15,4,2))
-        cut.extend([box(x,y,-1,11,11,4.2,1.5),cyl(x,y,-1 if DRILL else 6.5,2.9 if DRILL else 1.6,10)])
+        cut.extend([box(x,y,-1,11,11,4.2,1.5),slot(x,y)])
     # USB cable clearance and wire lay-ins, all roofs open to the lid
     cut.append(box(0,HY,H-14,10,19,16))
     for x,w in [(x,10) for x in AX]+[(x,11) for x in EXITS]:
@@ -158,21 +182,32 @@ def main():
     base,lid,keeper=bottom(),cover(),bridge()
     sample=lid.intersect(box(HX+25,HY,0,74,51,H+L+2)).clean()
     tests=[]
-    for name,s in [('Base',base),('Lid',lid),('Retainer',keeper),('Fit-base',coupon()),('Fit-cap',testplate()),('Fit-Heltec',sample)]:
+    for name,s in [('Base',base),('Lid',lid),('Retainer',keeper),('Fit-base',coupon()),('Fit-cap',testplate()),('Fit-Heltec',sample),
+                   ('Fit-relay',relay_gauge()),('Fit-ADuM',isolator_gauge())]:
         line=export_part(name,s,name in ('Lid','Fit-Heltec'))
         tests.append(line)
         print(line,flush=True)
         if name in ['Base','Lid','Retainer']:
             s.exportStl(str(ref/(name+'.stl')),tolerance=.04,angularTolerance=.12,relative=False)
     items={'base':base,'lid':lid,'keeper':keeper}
-    fixtures={'relay':box(RX,RY,12,76,56,20),
+    fixtures={'relay':box(RX,RY,12,*RELAY),
         'toggle':box(SX,SY,H-28,16,17,28),
         'heltec':box(HX+25.1,HY,H-8.2,50.2,25.5,1.6),
         'display':box(HX+31.15,HY,H-6.6,33.28,18.56,5),
         'back':box(HX+25,HY,H-11.8,44,18,3.6),
         'usb':box(8,HY,H-12.6,16,14,10),
-        'isolator1':box(AX[0],25,10,13,23,14),
-        'isolator2':box(AX[1],25,10,13,23,14)}
+        'isolator1':box(AX[0],25,9.2,*SHORT,14),
+        'isolator2':box(AX[1],25,9.2,*SHORT,14)}
+    for x in AX:
+        for dy in (-6.35,6.35):
+            fixtures[f"tails{x}_{dy}"]=box(x,25+dy,6.2,10,2.45,3)
+    # Check a 2.5 mm stud through all 4 slots at travel limits and centre.
+    for x,y in pads:
+        for shift in [-TRAVEL/2,0,TRAVEL/2]:
+            assert base.intersect(cyl(x,y+shift,.9,2.5,6.1)).Volume()<.0001
+            assert base.intersect(cyl(x,y+shift,1.2,5.8,2)).Volume()<.0001
+    tests.append(f'Relay {RELAY}, centres {PITCH}, slots {BORE} x {BORE+TRAVEL} mm. M2.5 studs and nut envelopes clear.')
+    tests.append(f'Short module {SHORT}. Checked nominal pocket and two 3 mm solder tail envelopes per module.')
     for a,b in itertools.combinations({**items,**fixtures}.items(),2):
         if not (a[0] in items or b[0] in items):continue
         common=a[1].intersect(b[1]).Volume()
