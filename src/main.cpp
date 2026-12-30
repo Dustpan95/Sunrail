@@ -183,7 +183,7 @@ void diag(JsonObject o) {
   o["maintenance"] = maintenance;
   o["ota_open"] = canUpload();
   o["pending"] = ota.pending;
-  o["version"] = "0.7.1";
+  o["version"] = "0.7.2-bench";
   o["slot"] = esp_ota_get_running_partition()->label;
   auto next = esp_ota_get_next_update_partition(nullptr);
   if (next)

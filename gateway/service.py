@@ -12,8 +12,8 @@ from aiohttp import web, ClientSession, ClientTimeout
 
 # Public measurement names and the only MQTT topics consumed.
 FIELDS = {
-    "victron/live": "pv_w pv_v out_a limit_a stage error",
-    "bms/live": "soc v a remaining_ah capacity_ah cycles protect fets",
+    "victron/live": "pv_w pv_v out_a limit_a stage error temp_c battery_temp_c",
+    "bms/live": "soc v a remaining_ah capacity_ah cycles protect fets ntc1_c ntc2_c",
     "energy": "dc_load_w solar_direct_w ac_est_w",
     "plant": "heater heater_permit charge_cold_only permit probe1_c probe2_c cold_c hot_c alarm unacked first inverter_on ac_w dc_w eff_pct "
              "to_full_h to_reserve_h capacity_pct equiv_cycles discharged_ah idle_wh saved_est_wh sag_mohm",
@@ -51,6 +51,13 @@ class Station:
             self.live.pop(topic, None)
             return
         values = {k: packet[k] for k in FIELDS[topic].split() if finite(packet.get(k))}
+        if topic == "bms/live":
+            temps = packet.get("temps_c")
+            for i in (0, 1):
+                key = f"ntc{i+1}_c"
+                values.pop(key, None)
+                if isinstance(temps, list) and len(temps)>i and finite(temps[i]):
+                    values[key] = temps[i]
         if topic == "plant":
             for key in ("aux1", "aux2"):
                 v = packet.get(key)

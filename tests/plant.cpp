@@ -86,8 +86,30 @@ static void coldCharge(){
   }
   std::cout<<"Cold charge passed: JBD 03, 65536 protection masks, 256 FET states, isolated heating and recovery.\n";
 }
+static void selectPackProbe(){
+  for(int index:{1,2}){
+    Config c;
+    Acquisition b;
+    Relay r;
+    c.plant.heater=1;c.plant.packNtc=index;
+    b.pack.fets=3;b.pack.series=4;b.pack.soc=75;b.pack.v=13;b.pack.ntc=2;
+    auto scan=[&](int cell,int board){
+      b.pack.temps[index-1]=cell;b.pack.temps[2-index]=board;
+      b.lastBasic=clockMs+=1000;
+      r.sample(c,b,false,false,false);
+    };
+    for(int n=0;n<35;++n)scan(11,-1);
+    assert(!r.heat && !r.trip && r.coldest==11);
+    scan(1,24);assert(r.heat && !r.trip && r.hottest==1);
+    b.pack.ntc=1;scan(1,24);assert(!r.heat && (r.alarms&16));
+    b.pack.ntc=3;scan(1,24);assert(!r.heat && (r.alarms&16));
+    b.pack.ntc=2;b.pack.protect=0x40;
+    for(int n=0;n<35;++n)scan(1,24);
+    assert(!r.heat && !r.heaterPermit);
+  }
+}
 int main(){
-  clockMs=1000;coldCharge();
+  clockMs=1000;coldCharge();selectPackProbe();
   clockMs=0xffffffffULL-1000;
   auto &p=cfg.plant;
   p.probes=1;
@@ -181,6 +203,8 @@ int main(){
   assert(copy.read(conf.as<JsonObject>()) && copy.plant.same(p));
   assert(cfg.store() && copy.load(true) && copy.plant.same(p));
   auto invalid=[&](){Config x;return !x.read(conf.as<JsonObject>());};
+  conf["plant"]["packNtc"]=3;assert(invalid());
+  conf["plant"]["packNtc"]=0;
   conf["plant"]["heatCold"]=2;assert(invalid());
   conf["plant"].remove("heatCold");assert(!invalid());
   conf["plant"]["heatOff"]=1;assert(invalid());

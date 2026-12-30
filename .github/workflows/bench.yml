@@ -38,3 +38,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: g++ -std=c++14 -Wall -Wextra -Iinclude -Ibench/FieldBench -Itests/stubs tests/fieldbench.cpp -o /tmp/bench && /tmp/bench
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: |
+          pip install -r gateway/mesh-requirements.txt
+          python tests/mesh.py --sdk

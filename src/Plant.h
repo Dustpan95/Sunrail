@@ -131,9 +131,13 @@ struct Plant {
   void thermal(const PlantConfig &p,const Acquisition &bus,uint64_t now) {
     const auto &b=bus.pack;
     bool useB=p.heater && p.heater!=2, useE=p.heater>=2;
-    bool validB=bus.bmsOK() && b.ntc>=p.ntcs, validE=p.probes>0;
+    // With a two-NTC pack keep the board sensor out of cell demand and spread.
+    // Refuse a changed sensor count instead of silently shifting assignments.
+    const int begin=p.packNtc ? p.packNtc-1 : 0;
+    const int end=p.packNtc ? p.packNtc : p.ntcs;
+    bool validB=bus.bmsOK() && (p.packNtc ? b.ntc==2 : b.ntc>=p.ntcs), validE=p.probes>0;
     float bmin=100,bmax=-100,emin=100,emax=-100;
-    for(int i=0;i<p.ntcs && i<b.ntc && bus.bmsOK();++i){
+    for(int i=begin;i<end && i<b.ntc && bus.bmsOK();++i){
       float v=b.temps[i];
       if(!(v>=-40 && v<=80)){validB=false;continue;}
       bmin=fminf(bmin,v);bmax=fmaxf(bmax,v);

@@ -3,7 +3,7 @@
 
 // Integer fields carry their defaults and bounds together. 0 disables optional I/O.
 #define PLANT_FIELDS(X) \
- X(heater,0,0,4) X(heatCold,0,0,1) X(probes,0,0,2) X(ntcs,2,1,16) X(heatOn,4,-25,18) \
+ X(heater,0,0,4) X(heatCold,0,0,1) X(probes,0,0,2) X(ntcs,2,1,16) X(packNtc,0,0,2) X(heatOn,4,-25,18) \
  X(heatOff,9,-24,20) X(highTrip,18,1,30) X(deltaTrip,10,1,25) \
  X(heatMinutes,30,1,120) X(reserve,25,1,95) X(shed,0,0,1) \
  X(shedDelay,30,1,600) X(feedback,0,0,1) X(idleW,10,0,100) \
