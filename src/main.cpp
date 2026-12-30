@@ -26,6 +26,8 @@
 
 #ifdef SUNRAIL_HELTEC
 #include "heltec/Bluetooth.h"
+#include "heltec/Inputs.h"
+heltec::Contacts inputs;
 #ifdef SUNRAIL_MESH
 #include "heltec/Mesh.h"
 #endif
@@ -199,6 +201,7 @@ void diag(JsonObject o) {
 #ifdef SUNRAIL_HELTEC
   o["heltec"]=true;
   o["ble_state"]=heltec::status();
+  if(cfg.inputs)inputs.report(o.createNestedObject("inputs"),uptimeMs());
 #ifdef SUNRAIL_MESH
   o["mesh"]=air::status();
   o["mesh_queued"]=air::accepted.load();
@@ -246,6 +249,24 @@ void publishTick() {
                    drops++;
                    return false;
                  });
+#ifdef SUNRAIL_HELTEC
+  if(cfg.inputs){
+    static unsigned reported=0;
+    static uint64_t sentAt=0;
+    static int previous=-2;
+    const auto now=uptimeMs();
+    int mask=inputs.valid(now)?inputs.settled:-1;
+    if((reported!=session || now-sentAt>=uint64_t(cfg.period)*1000 ||
+        (now-sentAt>=250 && mask!=previous)) && uxQueueSpacesAvailable(queueOut)>0){
+      StaticJsonDocument<512> report;
+      inputs.report(report.to<JsonObject>(),now);
+      static Message io;
+      if(io.prepare("inputs",report,session) && xQueueSend(queueOut,&io,0)){
+        sentAt=now;previous=mask;reported=session;
+      }
+    }
+  }
+#endif
   static unsigned prior=0;
   static uint64_t at=0;
   static uint32_t seq=0;
@@ -763,6 +784,16 @@ void loop() {
   if(!hardware.initialized && !ota.pending)hardware.begin(cfg.plant,relay);
 #ifdef SUNRAIL_HELTEC
   heltec::receive(bus);
+  if(cfg.inputs) {
+    static bool ready=Wire1.begin(47,48,100000);
+    static uint64_t next=0;
+    const auto now=uptimeMs();
+    if(ready && now>=next){
+      Wire1.setTimeOut(10);
+      heltec::pollContacts(Wire1,inputs,now);
+      next=now+(inputs.at?20:1000);
+    }
+  }
 #ifdef SUNRAIL_MESH
   static bool radioStarted=false;
   if(!radioStarted && hardware.initialized && !ota.pending){

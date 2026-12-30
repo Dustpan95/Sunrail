@@ -1139,7 +1139,7 @@
         $("#dynamic").innerHTML = section;
         $("#energy").innerHTML = energyView(v,d,data.energy);
         if(!$("#automationSummary"))view.insertAdjacentHTML("beforeend",'<div class="box mt" id="automationSummary"></div>');
-        $("#automationSummary").innerHTML=plantStatus();
+        $("#automationSummary").innerHTML=d.heltec ? inputPanel(d.inputs) : plantStatus();
         $("#cells").innerHTML = cellBox(b);
         $("#range").value = range;
         $("#metric").value = metric;
@@ -1359,7 +1359,7 @@
         let checks = [];
         if (!v.ok)
           checks.push(
-            d.heltec ? "Check 19200 8N1, shifter power and VE.Direct normal serial mode. Heltec RX is GPIO4 and TX is GPIO5." :
+            d.heltec ? "Check 19200 8N1, both isolator supplies and VE.Direct normal serial mode. Heltec RX is GPIO4 and TX is GPIO5." :
             "VE.Direct is missing required readings. Verify 19200 8N1, RX/TX direction, both isolator supplies and normal serial mode in VictronConnect.",
           );
         if (v.error)
@@ -1508,6 +1508,14 @@
           to_reserve_h:b.ok && b.a<-.25?Math.max(0,(b.remaining_ah-b.capacity_ah*p.reserve/100)/-b.a):null,
           capacity_pct:p.ratedAh && b.ok?100*b.capacity_ah/p.ratedAh:null,equiv_cycles:p.ratedAh?16.35:null,
           sag_mohm:b.ok?4.2:null,discharged_ah:79.4,rtc:p.rtc,oled:p.oled,fram:p.fram};
+      }
+      function inputPanel(inputs) {
+        if(!inputs) return '<h2>Heltec V3 · Monitor</h2><p>Equipment commands and relay outputs are disabled. Optional inputs are off.</p>';
+        const valid=inputs.ok && inputs.di?.length===8;
+        return '<h2>Digital inputs</h2><p>'+(valid ? "MCP23017 · Low means active" :
+          "Unknown · Check the 3.3 V supply, pull-ups, address 0x20 and I²C bus.")+'</p><div class="inputs">'+
+          Array.from({length:8},(_,i)=>line("DI "+(i+1),valid?(inputs.di[i]?"Active":"Open"):"Unknown")).join("")+
+          '</div>';
       }
       function plantStatus() {
         const x=data.plant;
@@ -2059,13 +2067,16 @@
       }
       function heltecSettings(field,station,energy) {
         view.innerHTML='<div class="box"><h2>Heltec V3 · Read-only</h2>'+
-          '<p>VE.Direct HEX uses GPIO 4 RX and GPIO 5 TX. Use a verified 5 V to 3.3 V interface. Keep the battery UART disconnected. Equipment commands, outputs and OTA are unavailable.</p></div>'+
+          '<p>VE.Direct HEX uses GPIO 4 RX and GPIO 5 TX. Use an isolated 5 V to 3.3 V interface. Keep the battery UART disconnected. Equipment commands, outputs and OTA are unavailable.</p></div>'+
           '<form class="mt"><div class="box"><h2>JBD Bluetooth</h2>'+
           '<p>Join the setup AP and close the phone app before scanning. Select only your own module. To change modules, disable polling and save first.</p>'+
           '<div class="actions"><button id="findBms" type="button">Scan for BMS</button><select id="bmsList" aria-label="Nearby BMS modules" hidden></select></div><div class="inputs">'+
           field("Bluetooth address","bleMac",17)+
           '<label>Address type<select name="bleType"><option value="0">Public</option><option value="1">Random</option></select></label>'+
           field("Enable BMS polling","bms",0,"checkbox")+'</div></div>'+
+          '<div class="box mt"><h2>Discrete feedback</h2><div class="inputs">'+
+          field("Read eight MCP23017 inputs","inputs",0,"checkbox")+
+          '</div><p>3.3 V only · SDA 47 · SCL 48 · Address 0x20. Use external pull-ups. DI 1–4 use GPA0–3 and DI 5–8 use GPB0–3. No relay outputs are enabled.</p></div>'+
           station+'<p>Telemetry only. Use a trusted broker on a private network.</p></div>'+energy+
           '<div class="actions"><button class="primary" type="submit">Save and restart</button><button id="cancel" type="button">Discard changes</button></div></form>';
         const f=$("form");
@@ -2086,7 +2097,7 @@
           if(offline || saving) return;
           const a=Object.fromEntries(new FormData(f));
           for(const k of ["bleType","port","period","inverterEfficiency","timeZone"]) a[k]=Number(a[k]);
-          for(const k of ["clearWifi","clearSecret","bms"]) a[k]=f.elements[k].checked;
+          for(const k of ["clearWifi","clearSecret","bms","inputs"]) a[k]=f.elements[k].checked;
           a.sunday=a.sunday==="true";
           Object.assign(a,{vrx:4,vtx:5,brx:-1,btx:-1});
           if((a.bms || a.bleMac) && !/^([0-9a-f]{2}:){5}[0-9a-f]{2}$/i.test(a.bleMac))

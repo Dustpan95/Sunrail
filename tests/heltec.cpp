@@ -2,6 +2,7 @@
 #include "Config.h"
 #include "heltec/Battery.h"
 #include "heltec/MeshPolicy.h"
+#include "heltec/Inputs.h"
 #include <cassert>
 #include <iostream>
 #include <vector>
@@ -18,7 +19,59 @@ Bytes reply(uint8_t cmd,int n,bool four=true){
   b[4+n]=sum>>8;b[5+n]=sum;b[6+n]=0x77;
   return b;
 }
+struct MockBus {
+  uint8_t gpio[2]={255,255},reg=0,index=0,writes=0;
+  bool fail=false,shortRead=false,output=false;
+  void beginTransmission(unsigned addr){assert(addr==0x20);writes=0;}
+  unsigned write(uint8_t r){assert(++writes==1);reg=r;return 1;}
+  int endTransmission(bool stop){assert(!stop);return fail ? 1 : 0;}
+  int requestFrom(int addr,int count){assert(addr==0x20 && count==2);index=0;return shortRead?1:2;}
+  int read(){
+    if(reg==0)return output?254:255;
+    if(reg==0x12)return gpio[index++];
+    assert(reg==0x0a || reg==2);
+    return 0;
+  }
+};
+void feedback(){
+  heltec::Contacts inputs;
+  MockBus bus;
+  uint64_t now=0xffffff00ull;
+  for(unsigned i=0;i<256;i++){
+    bus.gpio[0]=~i;bus.gpio[1]=~(i>>4);
+    heltec::pollContacts(bus,inputs,now);
+    heltec::pollContacts(bus,inputs,now+49);
+    assert(!inputs.valid(now+49)||inputs.settled!=i);
+    heltec::pollContacts(bus,inputs,now+50);
+    assert(inputs.valid(now+50) && inputs.settled==i);
+    now+=80;
+  }
+  // One bouncing line must not delay a stable neighbor.
+  bus.gpio[0]=3;
+  heltec::pollContacts(bus,inputs,now);
+  bus.gpio[0]=2;
+  heltec::pollContacts(bus,inputs,now+30);
+  heltec::pollContacts(bus,inputs,now+55);
+  assert(inputs.settled==253);
+  for(bool *fault:{&bus.fail,&bus.output,&bus.shortRead}){
+    now+=100;
+    *fault=true;
+    heltec::pollContacts(bus,inputs,now);
+    assert(!inputs.valid(now));
+    StaticJsonDocument<512> d;
+    inputs.report(d.to<JsonObject>(),now);
+    assert(!d["ok"].as<bool>() && d["mask"].isNull() && d["di"].size()==8 && d["di"][0].isNull());
+    *fault=false;
+    heltec::pollContacts(bus,inputs,now+10);
+    assert(!inputs.valid(now+10));
+    heltec::pollContacts(bus,inputs,now+80);
+    assert(inputs.valid(now+80));
+  }
+  assert(!inputs.valid(now+500));
+  std::cout<<"All 256 input patterns, debounce, I2C failures and recovery passed.\n";
+}
 int main(){
+  feedback();
   Config cfg;
   assert(cfg.load() && !cfg.bms && cfg.vrx==4 && cfg.vtx==5 && cfg.plant.oled);
   DynamicJsonDocument doc(8192);
@@ -42,11 +95,13 @@ int main(){
   for(auto key:{"heater","probes","meters","fram","rtc","modbus"}){
     doc["plant"][key]=1;assert(!ok());doc["plant"][key]=0;
   }
-  assert(ok());
+  assert(ok() && !cfg.inputs);
+  doc["inputs"]="yes";assert(!ok());
+  doc["inputs"]=true;assert(ok());
   Config newcfg=cfg;
   assert(newcfg.read(doc.as<JsonObject>()) && newcfg.store());
   Config restored;
-  assert(restored.load() && restored.bms && !strcmp(restored.bleMac,"02:00:00:00:00:01"));
+  assert(restored.load() && restored.inputs && restored.bms && !strcmp(restored.bleMac,"02:00:00:00:00:01"));
   Acquisition bus;
   using namespace heltec;
   Receiver r;

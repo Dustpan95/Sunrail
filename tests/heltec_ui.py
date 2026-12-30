@@ -35,6 +35,9 @@ with sync_playwright() as pw:
         page.set_default_timeout(5000)
         page.wait_for_selector("#findBms")
         assert not page.locator("#chargerControl,#fw,#outputControl").count()
+        assert page.evaluate("inputPanel({ok:false}).includes('Unknown')")
+        assert page.evaluate("inputPanel({ok:true,di:Array(8).fill(true)}).includes('Active')")
+        page.check("[name=inputs]")
         page.click("#findBms")
         page.wait_for_selector("#bmsList")
         assert not page.is_checked("[name=bms]")
@@ -45,7 +48,7 @@ with sync_playwright() as pw:
         page.wait_for_function("document.querySelector('form [type=submit]').disabled")
         assert not errors, errors
         assert len(saves)==1 and saves[0]["bleMac"]=="02:00:00:00:00:01" and saves[0]["bleType"]==1
-        assert saves[0]["bms"] and saves[0]["vrx"]==4 and saves[0]["btx"]==-1
+        assert saves[0]["inputs"] and saves[0]["bms"] and saves[0]["vrx"]==4 and saves[0]["btx"]==-1
         assert not set(calls).intersection({"output","charger","ota"})
         print("Heltec settings and explicit BMS selection passed", width)
         page.close()

@@ -16,6 +16,7 @@ struct Config {
   int vrx = 4, vtx = 5, brx = -1, btx = -1;
   char bleMac[18] = {};
   int bleType = 0;
+  bool inputs = false;
   Config() { bms=false; plant.oled=1; }
   static bool validMac(const char *m) {
     if(strlen(m)!=17 || !strcmp(m,"00:00:00:00:00:00") || !strcasecmp(m,"ff:ff:ff:ff:ff:ff")) return false;
@@ -82,6 +83,7 @@ struct Config {
     o["heltec"] = true;
     o["bleMac"] = bleMac;
     o["bleType"] = bleType;
+    o["inputs"] = inputs;
 #endif
     o["remote"] = remote;
     o["veWrite"] = veWrite;
@@ -192,6 +194,8 @@ struct Config {
     // This board has no equipment write path and no wired BMS connector.
     if (!field(o,"bleMac",bleMac) || !o["bleType"].is<int>()) return false;
     bleType = o["bleType"];
+    if(o.containsKey("inputs") && !o["inputs"].is<bool>())return false;
+    inputs = o["inputs"] | inputs;
     if ((bleType!=0 && bleType!=1) || ((bms || *bleMac) && !validMac(bleMac)) ||
         vrx!=4 || vtx!=5 || brx!=-1 || btx!=-1 || remote || relayMode || schedule ||
         relayWrite || bmsWrite || veWrite || limitCap || *commandKey ||

@@ -54,7 +54,7 @@ jobs:
       - run: pip install platformio==6.2.0
       - run: pio run -e heltec_v3
       - run: |
-          g++ -std=c++14 -Wall -Wextra -DSUNRAIL_HELTEC -Itests/stubs -Iinclude -Isrc -I.pio/libdeps/heltec_v3/ArduinoJson/src tests/heltec.cpp -o /tmp/heltec
+          g++ -std=c++14 -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer -no-pie -Wall -Wextra -DSUNRAIL_HELTEC -Itests/stubs -Iinclude -Isrc -I.pio/libdeps/heltec_v3/ArduinoJson/src tests/heltec.cpp -o /tmp/heltec
           /tmp/heltec
       - uses: actions/upload-artifact@v4
         with:
