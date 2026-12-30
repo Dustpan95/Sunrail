@@ -1,0 +1,83 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "Sunrail - Backup ESP32 (Windows)",
+      "type": "process",
+      "command": "cmd.exe",
+      "args": [
+        "/d",
+        "/c",
+        "Backup-ESP32.cmd"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "presentation": {
+        "reveal": "always",
+        "focus": true,
+        "panel": "dedicated"
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "Sunrail - Backup ESP32 at 115200 (Windows)",
+      "type": "process",
+      "command": "cmd.exe",
+      "args": [
+        "/d",
+        "/c",
+        "Backup-ESP32.cmd",
+        "slow"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "presentation": {
+        "reveal": "always",
+        "focus": true,
+        "panel": "dedicated"
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "Sunrail - Choose profile and build OTA",
+      "type": "process",
+      "command": "python3",
+      "args": [
+        "tools/ide_build.py",
+        "${input:sunrailTarget}"
+      ],
+      "windows": {
+        "command": "py",
+        "args": [
+          "-3",
+          "tools/ide_build.py",
+          "${input:sunrailTarget}"
+        ]
+      },
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "group": {
+        "kind": "build",
+        "isDefault": true
+      },
+      "problemMatcher": []
+    }
+  ],
+  "inputs": [
+    {
+      "id": "sunrailTarget",
+      "type": "pickString",
+      "description": "Select the Sunrail board to build. No upload.",
+      "options": [
+        "esp32-wroom-victron",
+        "esp32-wroom-full",
+        "heltec-v3",
+        "all"
+      ],
+      "default": "esp32-wroom-victron"
+    }
+  ]
+}

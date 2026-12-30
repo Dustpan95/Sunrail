@@ -1,22 +1,18 @@
-Sunrail 0.7.2-bench | Classic ESP32-WROOM-32, 4 MiB | Bench candidate
-Read docs/Build.md and docs/Updates.md before powering equipment.
-Keep a private backup. Disconnect serial equipment for initial commissioning.
-Check both files from the firmware directory with sha256sum -c SHA256SUMS.
-These hashes check integrity. Use only a trusted source.
+Sunrail 0.8.0-rc1 | Field hardware unverified
 
-Already running a compatible Sunrail build with the standard two-slot layout?
-Use Sunrail-WROOM.sru through Settings > Firmware & updates.
-After startup, hold BOOT for three seconds and release. Join the maintenance
-network and open http://192.168.4.1/ in a browser. Confirm the new version,
-slot and settings after restart. Keep power stable throughout the update.
+Choose the exact board and profile in README.md. Back up existing firmware
+and settings before changing anything. Disconnect loads and field wiring.
 
-Blank spare board only
-FIRST-INSTALL-ONLY-WROOM-4MB.bin is a merged USB image for address 0x0.
-It OVERWRITES the bootloader, partition table, saved settings and first app.
-Never use this file for an upgrade or for OTA. First boot prints the setup AP
-and administrator credentials over USB at 115200 baud. Keep them private.
+For an initial USB install, use PlatformIO Upload under the exact profile
+only after verifying the hardware. Alternatively, a matching merged
+FIRST-INSTALL-ONLY-*.bin starts at address 0x0. This image overwrites
+settings, the bootloader and the partition table. Never use it for an
+existing installation whose settings you need to keep.
 
-The MIT license covers Sunrail. Third-party notices accompany this build.
-See platformio.ini for dependencies and versions. Framework sources include
-https://github.com/espressif/arduino-esp32/tree/2.0.17 and
-https://github.com/espressif/esp-idf/tree/v4.4.7.
+For updates within this release line, check the running profile in Settings
+and use only its matching Sunrail-<profile>.sru from the maintenance AP.
+Newly built packages appear in .pio/build/<profile>/. The firmware folder
+in the ZIP is a build snapshot and does not change when you edit the code.
+Older generic WROOM packages and earlier Heltec firmware use different
+update rules. See docs/Updates.md for migration and recovery.
+The digest detects corruption. Install packages only from trusted sources.

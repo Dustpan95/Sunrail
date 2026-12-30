@@ -3,6 +3,7 @@
 #include <ArduinoJson.h>
 #include <nvs.h>
 #include "Energy.h"
+#include "BuildProfile.h"
 #include "PlantConfig.h"
 #include <memory>
 #include <new>
@@ -29,6 +30,13 @@ struct Config {
   }
 #else
   int vrx = 16, vtx = 17, brx = 26, btx = 27;
+#endif
+#ifdef SUNRAIL_VICTRON
+  Config() {
+    bms=false;
+    strlcpy(name,"Sunrail - Victron",sizeof name);
+    strlcpy(topic,"sunrail-bench",sizeof topic);
+  }
 #endif
   bool bms = true, remote = false, veWrite = false, bmsWrite = false;
   bool relayWrite = false, relayLow = false;
@@ -61,6 +69,7 @@ struct Config {
   void write(JsonObject o, bool privateFields = false) const {
     if (!privateFields || !plant.same(PlantConfig{}))
       plant.write(o.createNestedObject("plant"));
+    if(!privateFields) o["profile"]=sunrail::Profile;
     o["name"] = name;
     o["ssid"] = ssid;
     o["host"] = host;
@@ -126,6 +135,8 @@ struct Config {
     return true;
   }
   bool read(JsonObject o) {
+    if (o.containsKey("profile") && (!o["profile"].is<const char *>() ||
+        strcmp(o["profile"].as<const char *>(), sunrail::Profile))) return false;
     if (!field(o, "name", name) || !field(o, "ssid", ssid) ||
         !field(o, "host", host) || !field(o, "user", user) ||
         !field(o, "topic", topic) || !field(o, "wifiKey", wifiKey, true) ||
@@ -198,7 +209,7 @@ struct Config {
        (plant.auxRemote && !remote) || (plant.tls && !*host))return false;
 #ifdef SUNRAIL_WIRED
     if (vrx!=4 || vtx!=5 || brx!=6 || btx!=7 || relayPin!=47 || !relayLow ||
-        veWrite || bmsWrite || limitCap || plant.feedback || plant.meters ||
+        plant.feedback || plant.meters ||
         plant.rtc || plant.fram || plant.modbus || plant.ackRegister ||
         o.containsKey("inputs") || o.containsKey("bleMac")) return false;
 #elif defined(SUNRAIL_HELTEC)
@@ -213,6 +224,11 @@ struct Config {
         plant.outputs() || plant.feedback || plant.probes || plant.meters ||
         plant.modbus || plant.rtc || plant.fram || plant.shed) return false;
 #else
+#ifdef SUNRAIL_VICTRON
+    if (bms || bmsWrite || relayWrite || relayMode || schedule || limitCap ||
+        plant.outputs() || plant.i2c() || plant.shed || plant.feedback || plant.meters ||
+        plant.probes || plant.modbus || plant.ackRegister || plant.auxRemote) return false;
+#endif
     int pins[] = {vrx, vtx, brx, btx, relayPin};
     for (int i = 0; i < 5; i++) {
       bool safe = false;
@@ -245,6 +261,8 @@ struct Config {
   static const char *storageKey() {
 #ifdef SUNRAIL_WIRED
     return "v3wired";
+#elif defined(SUNRAIL_VICTRON)
+    return "veonly";
 #else
     return "config";
 #endif
@@ -294,7 +312,7 @@ struct Config {
     size_t size = 0;
     const char *key=storageKey();
     rc = nvs_get_str(h, key, nullptr, &size);
-#ifdef SUNRAIL_WIRED
+#if defined(SUNRAIL_WIRED) || defined(SUNRAIL_VICTRON)
     const bool migrate=rc==ESP_ERR_NVS_NOT_FOUND;
     if(migrate){
       key="config";
@@ -314,6 +332,23 @@ struct Config {
     Config next;
     const char *record = json.get();
     if (deserializeJson(doc, record)) return false;
+#ifdef SUNRAIL_VICTRON
+    // Import the earlier WROOM without writing its record. Never import output
+    // assignments or a BMS session. Keep broker TLS and access credentials.
+    if(migrate){
+      if(doc["heltec"]==true || !doc["bms"].is<bool>())return false;
+      bool previouslyPaired=doc["bms"].as<bool>();
+      bool tls=doc["plant"]["tls"]==1;
+      doc.remove("plant");
+      PlantConfig blank;
+      blank.tls=tls;
+      blank.write(doc.createNestedObject("plant"));
+      for(auto field:{"bms","relayWrite","bmsWrite","schedule"}) doc[field]=false;
+      if(previouslyPaired){doc["remote"]=false;doc["veWrite"]=false;}
+      doc["limitCap"]=0;doc["relayMode"]=0;
+      if(doc.overflowed())return false;
+    }
+#endif
 #ifdef SUNRAIL_WIRED
     // Import only a legacy V3 monitor. Keep its original NVS key intact.
     // Never arm outputs or automatically start a new battery transport.

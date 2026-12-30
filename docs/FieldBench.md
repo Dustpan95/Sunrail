@@ -2,11 +2,11 @@
 
 For an ESP32-S3 with an onboard radio and display, use the [Heltec V3 dual-UART controller](Heltec-Wired.md) or the [legacy BLE monitor](Heltec.md). Their pin assignments are distinct from the readers below.
 
-The hardware/field-bench branch keeps the full WROOM app separate from small USB monitors. No physical equipment, isolation, relays, displays or RF paths have been verified. Test on loose boards first. Never install a bench binary over a commissioned controller. Keep a backup of the existing firmware and settings.
+The legacy field bench keeps the full WROOM app separate from small USB monitors. No physical equipment, isolation, relays, displays or RF paths have been verified. Test on loose boards first. Never install a bench binary over a commissioned controller. Keep a backup of the existing firmware and settings.
 
 | Build | Role | Device data path |
 |---|---|---|
-| Firmware → Sunrail-0.7.2-bench | Classic ESP32-WROOM only, original controller with selectable pack sensor | MQTT or original local web app |
+| Firmware → esp32-wroom-full | Classic ESP32-WROOM only, original controller with selectable pack sensor | MQTT or original local web app |
 | Field bench → monitor-only-wroom | Development board with USB serial bridge | USB serial at 115200 |
 | Field bench → monitor-only-waveshare | ESP32-C6-LCD-1.47 with ST7789 screen | Native USB CDC and LCD |
 | Field bench → monitor-only-pico2w | RP2350 Pico 2 W | Native USB CDC |

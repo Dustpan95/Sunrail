@@ -1,3 +1,5 @@
+> **Historical Bluetooth and radio reference** · The environments below were specific to [hardware/field-bench](https://github.com/Dustpan95/Sunrail/tree/hardware/field-bench). For the current wired target use [heltec-v3](Heltec-Wired.md).
+
 # One-board Sunrail on Heltec WiFi LoRa 32 V3
 
 The older Bluetooth monitor is now built with `pio run -e heltec_v3_ble`. For the default Heltec target see [Wired controller](Heltec-Wired.md).

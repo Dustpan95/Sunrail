@@ -129,12 +129,16 @@ enum class Outcome { Rejected, Accepted, Output, Read, PlantCommand };
 inline Outcome dispatch(const char *op, const Config &cfg, Acquisition &bus,
                         Relay &relay, bool mqtt) {
   if (mqtt && !cfg.remote) return Outcome::Rejected;
+#ifdef SUNRAIL_VICTRON
+  if (strcmp(op,"victron.enable") && strcmp(op,"victron.disable") &&
+      strcmp(op,"victron.read")) return Outcome::Rejected;
+#endif
   if (!strcmp(op,"plant.read"))return Outcome::Read;
   if (relay.command(op,cfg.plant,mqtt))return Outcome::PlantCommand;
   if (!strcmp(op,"victron.read") || !strcmp(op,"bms.read") ||
       !strcmp(op,"inverter.read")) return Outcome::Read;
 #ifdef SUNRAIL_WIRED
-  if(strncmp(op,"inverter.",9) || relay.ioFault) return Outcome::Rejected;
+  if(!strncmp(op,"inverter.",9) && relay.ioFault) return Outcome::Rejected;
 #endif
   if(!strcmp(op,"inverter.on") && cfg.plant.shed &&
      (!bus.bmsOK() || bus.pack.protect || bus.pack.soc<=cfg.plant.reserve ||

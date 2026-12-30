@@ -58,6 +58,7 @@ struct Acquisition {
   uint8_t bCmd = 0;
   uint16_t waiting = 0, product = 0, firmware = 0;
   int slot = 0, slow = FAST, historyIndex = 0, info = 0;
+  bool hadLink = false;
   uint32_t rejected = 0;
   uint16_t lastReject = 0;
   uint8_t total[34] = {};
@@ -87,8 +88,8 @@ struct Acquisition {
       waiting = 0;
       return;
     }
-    if (waiting == 4 && b[0] == 1 && n == 6) {
-      product = le(b + 2);
+    if (waiting == 4 && b[0] == 1) {
+      product = wire::productId(b, n);
       waiting = 0;
       return;
     }
@@ -160,8 +161,13 @@ struct Acquisition {
       return 0x1050 + historyIndex++;
     if (k == 12 && uptimeMs() - historyAt > 30000 && historyIndex >= 31)
       return 0x1050;
-    if (k == 13)
+    if (k == 13) {
+      if (veOK() && info >= 3) {
+        if (!firmware) return 1;
+        if (!product) return 4;
+      }
       return 0;
+    }
     int j = slow++;
     if (slow >= NR)
       slow = FAST;
@@ -183,15 +189,12 @@ struct Acquisition {
     energy.report(o, flowReading(flow) ? &flow : nullptr);
   }
   void tick(bool bmsEnabled, bool armed = false) {
-#ifdef SUNRAIL_HELTEC
-    // Both Heltec variants keep equipment commands read-only.
-    armed = false;
+#if defined(SUNRAIL_HELTEC) && !defined(SUNRAIL_WIRED)
+    armed=false;
     fet.valid(uptimeMs(),false);
-#ifdef SUNRAIL_WIRED
-    tickBattery(bmsEnabled,millis());
-#else
-    (void)bmsEnabled;
-#endif
+#elif defined(SUNRAIL_VICTRON)
+    bmsEnabled=false;
+    fet.valid(uptimeMs(),false);
 #else
     fet.valid(uptimeMs(), armed && bmsEnabled);
     tickBattery(bmsEnabled, millis());
@@ -210,8 +213,18 @@ struct Acquisition {
         reply();
     }
     uint32_t now = millis();
-    if (now - lastRefresh >= 900000)
-      refresh();
+    // Frequently the USB setup happens long before the MPPT is plugged in.
+    // Retry discovery on recovery rather than waiting for the 15-min refresh.
+    const bool linked = veOK();
+    if (linked && !hadLink) refresh();
+    if (!linked && hadLink) {
+      product = firmware = 0;
+      totalLen = 0;
+      for (auto &rec : days) rec.valid = false;
+      for (int i=FAST; i<NR; ++i) samples[i].flag = -1;
+    }
+    hadLink = linked;
+    if (now - lastRefresh >= 900000) refresh();
     if (waiting && now - sent > 300) {
       for (int j = 0; j < NR; j++)
         if (regs[j].id == waiting)
@@ -222,7 +235,7 @@ struct Acquisition {
     }
     if (!waiting && now - sent >= 70) {
       sent = now;
-#ifndef SUNRAIL_HELTEC
+#if !defined(SUNRAIL_HELTEC) || defined(SUNRAIL_WIRED)
       if (control.busy()) {
         char buf[12];
         auto request = control.request(uptimeMs(), armed && veOK(),
@@ -256,14 +269,12 @@ struct Acquisition {
         jbd.bad++;
       if (r == 1) {
         uint8_t *b = parser.bytes;
-#ifndef SUNRAIL_WIRED
         if (!bCmd && fet.busy()) {
           if (fet.reply(Serial1,b,pack,uptimeMs())) {
             jbd.good();
             lastBasic = fet.busy() ? 0 : uptimeMs();
           }
         } else
-#endif
         if (bCmd==5 && b[1]==5) {
           fet.identify(b+4,b[3]);
           bCmd = 0;
@@ -278,7 +289,6 @@ struct Acquisition {
           jbd.bad++;
       }
     }
-#ifndef SUNRAIL_WIRED
     if (fet.busy()) {
       if (bCmd && now-bmsSent < 650) return;
       if (bCmd) { bCmd=0; ++jbd.timeouts; }
@@ -287,7 +297,6 @@ struct Acquisition {
       bmsSent = now;
       return;
     }
-#endif
     if (now - bmsSent >= 650) {
       if (bCmd)
         jbd.timeouts++;

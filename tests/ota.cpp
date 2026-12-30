@@ -8,10 +8,22 @@ int main() {
   assert(!openWindow(false, 110, 100));
   assert(openWindow(true, 50, 0xfffffff0u));
   assert(!openWindow(true, 600110, 100));
-  std::ifstream file(".pio/build/esp32dev/Sunrail-WROOM.sru", std::ios::binary);
+  liveSlot.size=spare.size=SlotSize;
+  spare.address=0x10000+SlotSize;
+  auto package=[](std::string name){return ".pio/build/"+name+"/Sunrail-"+name+".sru";};
+  std::ifstream file(package(Profile), std::ios::binary);
   std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(file)), {});
   assert(bytes.size() > 65536);
   Firmware f;
+  for(const char *other:{"esp32-wroom-victron","esp32-wroom-full","heltec-v3"}) {
+    if (!strcmp(Profile,other)) continue;
+    std::ifstream in(package(other),std::ios::binary);
+    std::vector<uint8_t> foreign((std::istreambuf_iterator<char>(in)), {});
+    assert(foreign.size()>65536);
+    f.begin(foreign.size());
+    f.write(foreign.data(),foreign.size());
+    f.finish();assert(!f.commit() && !erases && !selected);
+  }
   auto send = [&](size_t chunk, size_t end) {
     f.begin(bytes.size());
     for (size_t pos = 0; pos < end; pos += chunk)
@@ -69,7 +81,7 @@ int main() {
   spare.address = 0x140000;
   send(1436, bytes.size());
   fail();
-  spare.address = 0x150000;
+  spare.address = 0x10000+SlotSize;
   assert(erases == before);
   std::swap(liveSlot.address, spare.address);
   send(1436, bytes.size());

@@ -1,16 +1,23 @@
-"""Build a Sunrail OTA package from a classic ESP32 application and its partition table."""
+"""Build a Sunrail OTA package from a profile-specific application and its partition table."""
 import hashlib
 from pathlib import Path
 import struct
 import sys
 
-SLOT = 0x140000
-FLASH = 0x400000
+import argparse
+
+# ID, ESP image chip id, OTA slot bytes, physical flash bytes.
+PROFILES = {
+    "esp32-wroom-victron": (b"SR-VEONLY-1!", 0, 0x140000, 0x400000),
+    "esp32-wroom-full": (b"SR-WRFULL-1!", 0, 0x140000, 0x400000),
+    "heltec-v3": (b"SR-HTV3RW-1!", 9, 0x330000, 0x800000),
+}
 HEADER = struct.Struct("<12sI32s")
 
 
-def check_layout(table):
+def check_layout(table, profile):
     """Enforce the flash layout used by the bootloader, Preferences and receiver."""
+    _, _, SLOT, FLASH = PROFILES[profile]
     required = {
         (1, 2): (0x9000, 0x5000),  # NVS
         (1, 0): (0xe000, 0x2000),  # OTA selector
@@ -38,23 +45,33 @@ def check_layout(table):
     raise ValueError("No partition table checksum")
 
 
-def pack(data):
+def pack(data, profile):
+    target, chip, SLOT, _ = PROFILES[profile]
     if not 65536 <= len(data) <= SLOT:
         raise ValueError("Image does not fit the application slot")
-    if (data[0] != 0xe9 or not 1 <= data[1] <= 16 or data[12:14] != bytes(2)
+    if (data[0] != 0xe9 or not 1 <= data[1] <= 16 or int.from_bytes(data[12:14], "little") != chip
             or data[23] != 1 or data[32:36] != bytes.fromhex("3254cdab")
-            or b"SR-WROOM-V1!" not in data):
-        raise ValueError("Expected a Sunrail WROOM application, not a combined flash image")
+            or target not in data or profile.encode() not in data):
+        raise ValueError("Wrong image family or build profile")
     if hashlib.sha256(data[:-32]).digest() != data[-32:]:
         raise ValueError("Invalid ESP-IDF image digest")
-    return HEADER.pack(b"SR-WROOM-V1!", len(data), hashlib.sha256(data).digest()) + data
+    return HEADER.pack(target, len(data), hashlib.sha256(data).digest()) + data
+
+
+def make(profile, build=None):
+    build = Path(build) if build else Path(".pio/build") / profile
+    check_layout((build/"partitions.bin").read_bytes(), profile)
+    raw = (build/"firmware.bin").read_bytes()
+    update = pack(raw, profile)
+    path = build / ("Sunrail-" + profile + ".sru")
+    path.write_bytes(update)
+    print(f"{path}   {len(raw):,} bytes, {PROFILES[profile][2] - len(raw):,} spare per slot")
+    return path
 
 
 if __name__ == "__main__":
-    path = Path(sys.argv[1] if len(sys.argv) > 1 else ".pio/build/esp32dev/firmware.bin")
-    output = path.with_name("Sunrail-WROOM.sru")
-    check_layout(path.with_name("partitions.bin").read_bytes())
-    raw = path.read_bytes()
-    output.write_bytes(pack(raw))
-    print(f"{output}: {len(raw):,} application bytes, {SLOT-len(raw):,} spare in EACH OTA slot")
-    print(hashlib.sha256(output.read_bytes()).hexdigest(), output.name)
+    parser = argparse.ArgumentParser()
+    parser.add_argument("profile", choices=PROFILES)
+    parser.add_argument("--build-dir")
+    args = parser.parse_args()
+    make(args.profile, args.build_dir)

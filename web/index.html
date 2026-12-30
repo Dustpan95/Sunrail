@@ -1076,7 +1076,11 @@
           'Recorded time excludes gaps.</p>' +
           (e.storage_error ? '<p class="notice warn">Energy checkpoint unavailable. Totals may be incomplete.</p>' : "");
       }
+      function model(pid) {
+        return ({0xA056:"SmartSolar 100/30",0xA07E:"SmartSolar 100/30 12 V",0xA058:"SmartSolar 150/35"})[pid];
+      }
       function dashboard(v, b, d) {
+        const solo = d.bms_enabled === false;
         let sign =
           b.a > 0
             ? "Charging"
@@ -1106,21 +1110,25 @@
             charger,
             "SmartSolar",
             num(v.out_w, "W"),
-            fmt(v.out_v, 2) + " V  ·  " + fmt(v.out_a) + " A",
+            solo ? (v.mode === 1 ? "Enabled" : v.mode === 4 ? "Disabled" : "Output power")
+                 : fmt(v.out_v, 2) + " V  ·  " + fmt(v.out_a) + " A",
           ) +
-          wire(sign, !!b.a, true, b.a < 0) +
+          (solo ? wire("DC output", v.out_w > 0, true, false) +
+            device(battery(null), "At charger terminals", num(v.out_v, "V", 2),
+              "Output · " + fmt(v.out_a, 2) + " A")
+            : wire(sign, !!b.a, true, b.a < 0) +
           device(
             battery(b.soc),
             "Battery",
             num(b.soc, "%", 0),
             fmt(b.v, 2) + " V  ·  " + fmt(b.a, 2) + " A",
-          ) +
+          )) +
           "</div></div>";
         section +=
           '<div class="box stats">' +
           stat("Yield today", num(v.today_kwh, "kWh", 2)) +
           stat("Peak today", num(v.peak_w, "W", 0)) +
-          stat("DC load", num(v.dc_load_w, "W")) +
+          (solo ? stat("Charge limit", num(v.limit_a, "A")) : stat("DC load", num(v.dc_load_w, "W"))) +
           stat(
             "Controller temp.",
             num(
@@ -1137,10 +1145,19 @@
           view.innerHTML =
             '<div id="dynamic"></div><div class="grid"><div class="box"><div class="row"><h2>Live trend</h2><div class="flex"><select aria-label="Measurement" id="metric"><option value="power">Power</option><option value="voltage">Voltage</option><option value="current">Current</option></select><select aria-label="Time window" id="range"><option value="5">5 min</option><option value="15">15 min</option><option value="60">1 hour</option></select></div></div><div class="legend"></div><canvas class="chart" aria-label="Live trend in this browser"></canvas></div><div id="cells"></div></div><div id="energy" class="box"></div><div class="grid" id="lower"></div>';
         $("#dynamic").innerHTML = section;
-        $("#energy").innerHTML = energyView(v,d,data.energy);
+        $("#energy").hidden = solo;
+        $("#energy").innerHTML = solo ? "" : energyView(v,d,data.energy);
         if(!$("#automationSummary"))view.insertAdjacentHTML("beforeend",'<div class="box mt" id="automationSummary"></div>');
+        $("#automationSummary").hidden = d.profile==="esp32-wroom-victron";
         $("#automationSummary").innerHTML=d.heltec && !d.wired ? inputPanel(d.inputs) : plantStatus();
-        $("#cells").innerHTML = cellBox(b);
+        $("#cells").innerHTML = solo ?
+          '<div class="box"><h2>VE.Direct HEX</h2>' +
+          line("Controller",model(d.pid) || (d.pid ? hex(d.pid) : "Identifying")) +
+          line("Link",v.ok ? "Receiving" : "Waiting") +
+          line("Frames",d.ve.frames || 0) + line("Timeouts",d.ve.timeouts || 0) +
+          line("Bad frames",d.ve.bad || 0) +
+          '<p class="mt">BMS polling is off. Output current includes any DC loads. Net battery current and state of charge require a battery monitor.</p></div>'
+          : cellBox(b);
         $("#range").value = range;
         $("#metric").value = metric;
         $("#metric").onchange = (e) => {
@@ -1154,7 +1171,7 @@
         let names = {
           power: ["PV input · W", "DC output · W"],
           voltage: ["PV · V", "Charger · V"],
-          current: ["Charger · A", "Battery net · A"],
+          current: ["Charger · A", solo ? "PV · A" : "Battery net · A"],
         }[metric];
         $(".legend").innerHTML = names
           .map(
@@ -1417,7 +1434,8 @@
           line("Free heap", fmt(d.free / 1024, 1) + " KiB") +
           line("MQTT sends / drops", (d.sent ?? 0) + " / " + (d.drops ?? 0)) +
           '</div><div class="box"><h2>SmartSolar</h2>' +
-          line("Product", hex(d.pid)) +
+          line("Product", d.pid ? hex(d.pid) : "Waiting") +
+          line("Model", model(d.pid) || "Unconfirmed") +
           line(
             "Firmware",
             d.fw
@@ -1525,7 +1543,7 @@
         const channel=(a={})=>["Auto","Off","Hand"][a.mode]+" · "+(a.on?"ON":"OFF")+" · "+(a.demand?"rule true":"rule false");
         return '<div class="row"><h2>Automation</h2>'+tag(x.alarm?"Alarm":"Monitoring",!!x.alarm)+'</div>'+
           (x.alarm || x.unacked?'<p class="notice warn">Active · '+alarmList(x.alarm)+'<br>First out · '+alarmList(x.first)+'<br>Unacknowledged · '+alarmList(x.unacked)+'</p>':"")+
-          '<div class="inputs"><div>'+(data.d.wired ? row("Case switch · GPIO41",x.heat_switch?"Closed · enabled":"Open · inhibited")+
+          '<div class="inputs"><div>'+(data.d.wired || data.d.profile==="esp32-wroom-full" ? row("Case switch · GPIO"+(data.d.wired?41:13),x.heat_switch?"Closed · enabled":"Open · inhibited")+
             row("K1 · Inverter request",data.d.relay?.contact?"Energized":"Released")+
             row("K2 · Heater output",x.heater?"ON":"OFF"):"")+
           row("Battery heater",x.heat_state==="switch_open"?"Switch open":x.heat_state)+
@@ -1612,7 +1630,7 @@
         const pins=[p.heater?32:0,p.a.first?33:0,p.b.first?23:0,p.probes?18:0,p.probes===2?19:0];
         if(p.rtc || p.oled || p.fram)pins.push(21,22);
         for(const pin of [a.vrx,a.vtx,a.brx,a.btx,a.relayMode?a.relayPin:-1])
-          if(pins.includes(pin))return "GPIO"+pin+" conflicts with an automation accessory.";
+          if(pins.includes(pin) || (p.heater && pin===13 && C.profile==="esp32-wroom-full"))return "GPIO"+pin+" conflicts with an automation accessory.";
       }
       function toolsUI(){
         return '<div class="box mt"><div id="plantStatus"></div><div id="plantActions" class="actions"></div>'+
@@ -1673,6 +1691,8 @@
             if(!file || file.size>12000)throw Error();
             const obj=JSON.parse(await file.text()),f=$("form"),edits=[];
             if(obj.sunrail!==1 || !obj.config)throw Error();
+            if(obj.config.profile && obj.config.profile!==C.profile)
+              return toast("Wrong settings profile. Select a backup for "+(C.profile || "this device")+".");
             function review(old,next,path=""){
               if(!next || typeof next!=="object" || Array.isArray(next))throw Error();
               for(const k of Object.keys(next)){
@@ -1725,7 +1745,7 @@
       }
       function outputUI() {
         const el = $("#outputControl");
-        if (!el || flashing) return;
+        if (!el || flashing || C.profile==="esp32-wroom-victron") return;
         const {b,d,control:c={}} = data, r = d.relay || {};
         const armed = demo || (d.maintenance && d.ap && !d.pending && c.challenge);
         const allow = armed && !offline && !sending && !saving && !c.busy;
@@ -1739,7 +1759,7 @@
           restart_blocked:"Restart blocked · check BMS and start manually"
         };
         const setLimit = $("#setLimit");
-        if(!C.wired){
+        {
         setLimit.disabled = !(allow && C.limitCap && data.v.ok && b.ok &&
           c.battery_ok && b.series===4 && !data.v.error);
         $("#actualLimit").textContent = data.v.ok && data.v.limit_a!=null
@@ -1751,7 +1771,7 @@
           issue("victron.limit."+amps,"Store "+amps+" A as the maximum charge current");
         };
         }
-        el.innerHTML = (C.wired?"":'<div class="box mt"><div class="row"><h2>Battery switches</h2>' +
+        el.innerHTML = ('<div class="box mt"><div class="row"><h2>Battery switches</h2>' +
           tag(demo ? "Simulation" : fetOK ? "Maintenance" : "Locked", !fetOK) + '</div>' +
           line("JBD identity", esc(b.model || "Awaiting identification")) +
           line("Charge FET",fetLabel(1)) + line("Discharge FET",fetLabel(2)) +
@@ -1767,7 +1787,7 @@
           '<p>Inverter power is unconfirmed. A pulse may toggle either way.</p><div class="actions" id="relayActions"></div>' +
           '<p role="status" class="mt" id="relayResult"></p></div>';
         $("#relayResult").textContent = outputMessage;
-        if(!C.wired){
+        {
         for (const [key,bit] of [["charge",1],["discharge",2]]) {
           const btn = $("#"+key+"Fet"), on = !!(b.fets & bit);
           btn.textContent = (on ? "Disable " : "Enable ") + key + " FET";
@@ -1862,10 +1882,12 @@
         const enabled = known && v.mode === 1;
         const link = !offline && v.ok;
         const batteryOK = !d.bms_enabled || (bmsReady(data.b) && c.battery_ok);
-        const allow = armed && link && !sending && !saving && !c.busy;
+        const identified = demo || (model(d.pid) && d.fw >= 0x144);
+        const allow = armed && link && identified && !sending && !saving && !c.busy;
         const reason = offline ? "Reconnect to check charger status."
           : demo ? "Simulation only. Changes stay in this tab."
           : c.busy || sending ? "Waiting for the charger. Do not repeat the command."
+          : link && !identified ? "Read only. Check the product ID and firmware in Diagnostics. Switching requires a supported SmartSolar running 1.44 or later."
           : !d.maintenance ? "Locked. After startup hold BOOT for 3 seconds, release and join the maintenance AP at 192.168.4.1."
           : !armed ? "Locked. Wait for refresh on the maintenance AP."
           : "Maintenance open. Switching off stops solar charging and can drain the battery.";
@@ -1933,6 +1955,7 @@
             !d.ota_open,
           ) +
           "</div>" +
+          line("Build profile",esc(d.profile || "Simulation")) +
           line(
             "Installed",
             esc(d.version || "—") + " · " + esc(d.slot || "—"),
@@ -1944,7 +1967,7 @@
               fmt(d.slot_bytes / 1024, 0) +
               " KiB",
           ) +
-          '<p class="mt">After startup, hold BOOT for three seconds, then release it. Join the Sunrail access point and open 192.168.4.1. Updates stay unlocked there for ten minutes. Use only a trusted Sunrail WROOM .sru package. The digest checks corruption, not authorship.</p>' +
+          '<p class="mt">After startup, hold BOOT for three seconds, then release it. Join the Sunrail access point and open 192.168.4.1. Release all outputs before updating. Updates stay unlocked there for ten minutes. Choose a trusted .sru package for the build profile above. The digest checks corruption, not authorship.</p>' +
           (demo
             ? '<p class="notice warn mt">Preview only. No firmware can be uploaded here.</p>'
             : d.ota_open
@@ -1975,6 +1998,8 @@
             file.size > d.slot_bytes + 48
           )
             return toast("Select a valid .sru package within the slot size.");
+          if(d.ota_target && new TextDecoder().decode(await file.slice(0,12).arrayBuffer())!==d.ota_target)
+            return toast("Wrong OTA profile. Select the package for "+d.profile+".");
           if (
             !confirm(
               "Write " +
@@ -2210,15 +2235,15 @@
         if(C.heltec && !C.wired && !demo) return heltecSettings(field,
           stationFields.replace("MQTT TLS is optional. ",""),energyFields);
         view.innerHTML =
-          (C.wired?'<div class="box"><h2>Heltec V3 · Wired</h2><p>Both serial links are read-only. Hold BOOT for 3 seconds after startup, release it and join the maintenance AP to commission relays. K1 controls only a verified remote contact. K2 needs the case switch closed. K3 and K4 use the auxiliary rules.</p></div>':
+          (C.wired?'<div class="box"><h2>Heltec V3 · Wired</h2><p>VE.Direct on 4/5 and JBD on 6/7. Open the maintenance AP for local equipment commands and firmware updates.</p></div>':"") +
           '<div id="chargerControl" class="box"></div>' +
           '<div class="box mt"><h2>Maximum charge current</h2><p id="actualLimit"></p>' +
           '<div class="actions"><label>New limit · A<input id="amps" type="number" min="1" max="'+(C.limitCap || 0)+'" placeholder="Whole amps"></label>' +
           '<button id="setLimit">Write to Victron</button></div><p>' +
-          (C.limitCap ? 'Ceiling '+C.limitCap+' A. Writes persist in charger flash. Use only for occasional changes.'
+          (!C.bms ? "Read only without live four-cell BMS monitoring." : C.limitCap ? 'Ceiling '+C.limitCap+' A. Writes persist in charger flash. Use only for occasional changes.'
             : 'Locked. Set a ceiling in Command permissions to allow changes.') +
-          '</p></div>')+'<div id="outputControl"></div>'+toolsUI()+'<form class="mt">' + stationFields +
-          '<p>Publishes to <code id="sample"></code> and sibling topics. Signed commands are optional. Use an isolated broker and per-device permissions.</p></div><div class="box mt"><h2>Serial connections</h2><p class="mt">'+(C.wired?"Fixed Heltec V3 pin assignments. Remove the JBD Bluetooth adapter before wiring.":"Select four distinct ESP32 GPIOs.")+' Match the wiring before saving. Serial settings do not change battery or charger limits.</p><div class="inputs">' +
+          '</p></div>'+'<div id="outputControl"></div>'+toolsUI()+'<form class="mt">' + stationFields +
+          '<p>Publishes to <code id="sample"></code> and sibling topics. Signed commands are optional. Use an isolated broker and per-device permissions.</p></div><div class="box mt"><h2>Serial connections</h2><p class="mt">'+(C.wired?"Fixed Heltec V3 pin assignments. Remove the JBD Bluetooth adapter before wiring.":C.profile==="esp32-wroom-victron"?"Select two distinct VE.Direct GPIOs. This build reserves 26 and 27 for the inactive JBD link.":"Select four distinct ESP32 GPIOs.")+' Match the wiring before saving. Serial settings do not change battery or charger limits.</p><div class="inputs">' +
           field("VE.Direct RX · 19200", "vrx", 0, "pin") +
           field("VE.Direct TX", "vtx", 0, "pin") +
           field("JBD RX · 9600", "brx", 0, "pin") +
@@ -2237,20 +2262,42 @@
           '<label>Restart<input required name="onMinute" type="time" value="'+hhmm(C.onMinute)+'"></label>' +
           field("Minimum restart SOC · %","restartSoc",100,"number") +
           '</div><p id="savingEstimate"></p><p>After saving, energize the relay manually to arm. A restart requires prior scheduled shutdown, synced time and healthy discharge. Manual OFF or reboot cancels it.</p><div>' +
-          '</div></div><div class="box mt"><h2>Command permissions</h2><p class="mt">Open the maintenance AP to enable outputs or change command destinations.'+(C.wired?"":" BMS control requires a matching four-cell SP04S020.")+' MQTT requests use HMAC-SHA256.</p><div class="inputs">' +
-          (C.wired?"":field("Allow BMS switching · local and signed MQTT", "bmsWrite",0,"checkbox")) +
+          '</div></div><div class="box mt"><h2>Command permissions</h2><p class="mt">Open the maintenance AP to enable outputs or change command destinations.'+(C.profile==="esp32-wroom-victron"?"":" BMS control requires a matching four-cell SP04S020.")+' MQTT requests use HMAC-SHA256.</p><div class="inputs">' +
+          (field("Allow BMS switching · local and signed MQTT", "bmsWrite",0,"checkbox")) +
           field("Accept signed MQTT commands", "remote",0,"checkbox") +
-          (C.wired?"":field("Victron write ceiling · A (0 locks limit changes)","limitCap",30,"number",0) +
-          field("Allow MQTT charger switching and commissioned limits", "veWrite",0,"checkbox")) +
+          (field("Victron write ceiling · A (0 locks limit changes)","limitCap",30,"number",0) +
+          field(C.profile==="esp32-wroom-victron"?"Allow MQTT charger switching":"Allow MQTT charger switching and commissioned limits", "veWrite",0,"checkbox")) +
           field("Allow MQTT inverter relay", "relayWrite",0,"checkbox") +
           field("Signing key · 32–64 printable ASCII, no spaces", "commandKey",64,"password") +
           field("Clear signing key","clearKey",0,"checkbox") +
           '</div></div>' + plantSettings() + '<div class="actions"><button class="primary" type="submit">' +
           (demo ? "Apply to demo" : "Save and restart") +
-          '</button><button type="button" id="cancel">Discard changes</button></div></form>'+(C.wired?"":'<div id="fw" class="box mt"></div>');
+          '</button><button type="button" id="cancel">Discard changes</button></div></form>'+'<div id="fw" class="box mt"></div>';
         let f = $("form");
         bindTools();
-        if(C.wired)$("#journal").remove();
+        if(C.wired)$("#journal")?.remove();
+        if(C.profile==="esp32-wroom-full"){
+          const h=$("#p_heater")?.closest(".box");
+          if(h)h.insertAdjacentHTML("beforeend",'<p>Heater permissive · GPIO13. An open switch blocks heat. Close to GND to permit Auto.</p>');
+        }
+        if(C.profile==="esp32-wroom-victron"){
+          $("#chargerControl").insertAdjacentHTML("beforebegin",'<div class="box"><h2>ESP32-WROOM · Victron only</h2><p>Only the charger UART is active. This profile supports guarded charger on/off commands. Charge current limits require a full build and live BMS.</p></div>');
+          $("#outputControl").hidden=true;
+          $("#p_tls").closest("details").querySelector("summary").textContent="Broker security";
+          $("#p_tls").closest("details").querySelector("p").textContent="MQTT TLS requires a trusted CA and a valid clock.";
+          $("#setLimit").closest(".box").hidden=true;
+          for(const k of ["bms","brx","btx","bmsWrite","limitCap","relayWrite"])
+            f.elements[k].closest("label").hidden=true;
+          for(const k of ["relayMode","schedule"]) f.elements[k].closest(".box").hidden=true;
+          for(const el of f.querySelectorAll("[data-plant]")){
+            if(el.dataset.plant==="tls")continue;
+            el.closest("label").hidden=true;
+          }
+          for(const box of f.querySelectorAll(".box"))
+            if(box.querySelector("[data-plant]") && !box.querySelector('[data-plant="tls"]')) box.hidden=true;
+          $("#plantStatus").closest(".box").hidden=true;
+          $("#journal")?.remove();
+        }
         function minutes(key) {
           const [h,m]=f.elements[key].value.split(":").map(Number);
           return h*60+m;
@@ -2306,7 +2353,7 @@
         };
         $("#cancel").onclick = settings;
         function sample() {
-          $("#sample").textContent = f.elements.topic.value + "/energy";
+          $("#sample").textContent = f.elements.topic.value + (C.profile==="esp32-wroom-victron"?"/victron/live":"/energy");
         }
         sample();
         f.elements.topic.oninput = sample;
@@ -2323,12 +2370,13 @@
             }
           }
           let a = Object.fromEntries(new FormData(f));
+          if(C.profile)a.profile=C.profile;
           if (demo) a.ssid = f.elements.ssid.value;
           for (let k of ["port", "period", "timeZone", "inverterEfficiency", "vrx", "vtx", "brx", "btx", "relayMode", "relayPin", "pulseMs","restartSoc","limitCap"])
             a[k] = +a[k];
           for (let k of ["bms", "clearSecret", "clearWifi","bmsWrite","remote","veWrite","relayWrite","relayLow","clearKey","schedule"])
             a[k] = !!f.elements[k]?.checked;
-          if(C.wired){a.limitCap=0;a.relayLow=true;}
+          if(C.wired)a.relayLow=true;
           a.offMinute=minutes("offMinute");
           a.onMinute=minutes("onMinute");
           if (a.offMinute===a.onMinute) return toast("Choose different off and restart times.");
@@ -2564,7 +2612,7 @@
               schedule_state:demoPending?"quiet":demoBlocked?"restart_blocked":demoRelay?"armed":"manual_off"},
             name: mock.name,
             node: "sunrail-demo",
-            version: "0.7.2-bench",
+            version: "0.8.0-rc1",
             slot: "app0",
             slot_bytes: 1310720,
             image_bytes: 894976,
@@ -2701,7 +2749,7 @@
         if (!res.ok) throw Error((await res.text()) || "Connection failed");
         return body ? res.text() : res.json();
       }
-      function point(t, { v, b }) {
+      function point(t, { v, b, d }) {
         return {
           t,
           pv: v.pv_w,
@@ -2709,7 +2757,7 @@
           pvV: v.pv_v,
           outV: v.out_v,
           outA: v.out_a,
-          net: b.a,
+          net: d?.bms_enabled === false ? (v.pv_a ?? v.pv_a_est) : b.a,
         };
       }
       function update() {
@@ -2728,7 +2776,8 @@
         $("#side").innerHTML =
           "<b>" +
           esc(d.node || "Sunrail") +
-          (d.wired ? "</b><br>Heltec V3 · Wired<br>" : d.heltec ? "</b><br>Heltec V3 · Monitor<br>" : "</b><br>ESP32-WROOM · v0.7.2-bench<br>") +
+          "</b><br>"+esc(d.profile || (d.wired?"heltec-v3":d.heltec?"Heltec V3 · Monitor":"Sunrail"))+
+          " · "+esc(d.version || "0.8.0-rc1")+"<br>" +
           dot(!offline && v.ok) +
           (demo
             ? "Simulation"
@@ -2760,7 +2809,10 @@
           ? '<div class="notice warn">' + msg + "</div>"
           : "";
         if (page === 0) dashboard(v, b, d);
-        if (page === 1) packView(b);
+        if (page === 1) {
+          if (d.bms_enabled === false) view.innerHTML = '<div class="box"><h2>Battery monitor offline by design</h2><p>JBD polling is disabled. See Overview for charger terminal voltage and output current. Leave the BMS cable disconnected until its isolated interface is ready.</p></div>';
+          else packView(b);
+        }
         if (page === 2 && offline) view.innerHTML = '<div class="box">Reconnect to read the controller history.</div>';
         if (page === 4 && offline && !$("form")) view.innerHTML = '<div class="box">Reconnect to load settings.</div>';
         if (page === 4) chargerUI();

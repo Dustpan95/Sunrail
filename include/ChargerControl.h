@@ -16,6 +16,9 @@ struct ChargerControl {
   static bool supported(uint16_t pid) {
     return pid == 0xA056 || pid == 0xA07E;
   }
+  static bool switchSupported(uint16_t pid) {
+    return supported(pid) || pid == 0xA058;
+  }
   bool busy() const { return step != Idle; }
   bool start(bool on, uint64_t now) {
     if (busy() || (started && now - started < 5000))
@@ -98,8 +101,10 @@ struct ChargerControl {
     }
     if (step == Identify) {
       if (b[0] != 1) return -1;
-      if (n != 6 || b[1] != 0 || b[4] != 0xff || !supported(wire::le(b+2)))
-        stop("Unsupported product. Requires SmartSolar 100/30.");
+      const auto pid = wire::productId(b, n);
+      if (!switchSupported(pid) || (limit && !supported(pid)))
+        stop(limit ? "Current control requires SmartSolar 100/30."
+                   : "Switch requires SmartSolar 100/30 or 150/35. Check product ID.");
       else
         step = Ping;
     } else if (step == Ping) {

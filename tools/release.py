@@ -1,74 +1,79 @@
-"""Stage the bench bundle on a Debian/Ubuntu build host after tools/test.sh."""
-from hashlib import sha256
+"""Produce first-install images and matching, profile-bound OTA files. Never access a device."""
 import gzip
+from hashlib import sha256
 import os
 from pathlib import Path
 import shutil
-import subprocess
-import tempfile
+import struct
+from package import PROFILES, make, pack
 
-from package import check_layout, pack, SLOT
+def verified_bootloader(build, chip):
+    boot = (build/"bootloader.bin").read_bytes()
+    if len(boot) < 1024 or boot[0] != 0xe9 or struct.unpack_from("<H",boot,12)[0] != chip:
+        raise ValueError("Unexpected bootloader family")
+    if boot[2:4] != (b"\x02\x3f" if chip==9 else b"\x02\x20"):
+        raise ValueError("Unexpected SPI flash mode, frequency or capacity")
+    if boot[23]!=1 or sha256(boot[:-32]).digest()!=boot[-32:]:
+        raise ValueError("Invalid bootloader digest")
+    return boot
 
-
-def stage(root):
-    build = Path(".pio/build/esp32dev")
-    core = Path(os.environ.get("PLATFORMIO_CORE_DIR", Path.home()/".platformio"))
-    selector = core/"packages/framework-arduinoespressif32/tools/partitions/boot_app0.bin"
+def export(profile, directory, selector, page):
+    _, chip, slot, flash = PROFILES[profile]
+    build = Path(".pio/build")/profile
+    update = make(profile)
     app = (build/"firmware.bin").read_bytes()
-    ota = (build/"Sunrail-WROOM.sru").read_bytes()
-    table = (build/"partitions.bin").read_bytes()
-    check_layout(table)
-    if pack(app) != ota:
-        raise ValueError("OTA package differs from the compiled application")
-
-    # Export only the Git index. Exclude build caches and untracked local files.
-    subprocess.run(["git", "diff", "--exit-code", "--quiet"], check=True)
-    subprocess.run(["git", "checkout-index", "--all", "--prefix", str(root.resolve())+"/"], check=True)
-    header = Path("include/Dashboard.h").read_text()
-    page = bytes(map(int, header.split("{")[1].split("}")[0].split(",")))
-    if page not in app or gzip.decompress(page) != (root/"web/index.html").read_bytes():
-        raise ValueError("Embedded dashboard differs from the source snapshot")
-
-    # Initial USB provisioning only. The erased padding includes the NVS region.
+    if page not in app or pack(app,profile) != update.read_bytes():
+        raise ValueError("Dashboard or OTA does not match firmware")
+    boot = verified_bootloader(build,chip)
+    parts = (build/"partitions.bin").read_bytes()
+    if len(selector)!=8192 or len(parts)>4096:
+        raise ValueError("Invalid OTA selector or partition size")
     image = bytearray()
-    for offset, data in [(0x1000, (build/"bootloader.bin").read_bytes()),
-                         (0x8000, table), (0xe000, selector.read_bytes()), (0x10000, app)]:
-        if not data or len(image) > offset:
+    for offset, block in [(0 if chip==9 else 0x1000,boot),(0x8000,parts),
+                          (0xe000,selector),(0x10000,app)]:
+        if not block or offset<len(image) or offset+len(block)>flash:
             raise ValueError("Empty or overlapping flash component")
-        image.extend(b"\xff" * (offset - len(image)))
-        image.extend(data)
-
-    out = root/"firmware"
-    out.mkdir()
-    initial = out/"FIRST-INSTALL-ONLY-WROOM-4MB.bin"
+        image.extend(b"\xff"*(offset-len(image)))
+        image.extend(block)
+    if image[0x9000:0xe000]!=b"\xff"*0x5000:
+        raise ValueError("Unexpected NVS data in first-install image")
+    folder = directory/profile
+    folder.mkdir()
+    initial = folder/f"FIRST-INSTALL-ONLY-{profile}.bin"
     initial.write_bytes(image)
-    update = out/"Sunrail-WROOM.sru"
-    update.write_bytes(ota)
-    shutil.copyfile(root/"docs/FLASHING.txt", out/"FLASHING.txt")
-    (out/"SHA256SUMS").write_text("".join(
-        f"{sha256(path.read_bytes()).hexdigest()}  {path.name}\n" for path in [initial, update]))
-    tree = subprocess.check_output(["git", "write-tree"], text=True).strip()
-    (out/"BUILD.txt").write_text(
-        f"Git tree {tree}\nApplication {len(app)} bytes\nFree per slot {SLOT-len(app)} bytes\n")
-    notices = out/"licenses"
+    shutil.copyfile(update,folder/update.name)
+    return f"{profile}   app {len(app):,} bytes   slot {slot:,}   spare {slot-len(app):,}\n"
+
+def main():
+    os.chdir(Path(__file__).resolve().parents[1])
+    core = Path(os.environ.get("PLATFORMIO_CORE_DIR", Path.home()/".platformio"))
+    selector = (core/"packages/framework-arduinoespressif32/tools/partitions/boot_app0.bin").read_bytes()
+    page = bytes(map(int,Path("include/Dashboard.h").read_text().split("{")[1].split("}")[0].split(",")))
+    if gzip.decompress(page)!=Path("web/index.html").read_bytes():
+        raise ValueError("Embedded dashboard differs from web/index.html. Rebuild all profiles.")
+    out = Path("dist/firmware")
+    if out.exists():
+        raise SystemExit("Move dist/firmware before creating a new release.")
+    out.mkdir(parents=True)
+    sizes = "".join(export(p,out,selector,page) for p in PROFILES)
+    (out/"BUILD.txt").write_text(sizes)
+    shutil.copyfile("docs/FLASHING.txt",out/"FLASHING.txt")
+    notices=out/"licenses"
     notices.mkdir()
-    for lib in ("ArduinoJson", "PubSubClient"):
-        shutil.copyfile(Path(".pio/libdeps/esp32dev")/lib/"LICENSE.txt", notices/(lib+".txt"))
-    for library in Path(".pio/libdeps/esp32dev").iterdir():
-        if library.is_dir():
-            for notice in library.iterdir():
-                if notice.is_file() and notice.name.lower().startswith(("license", "copying")):
-                    shutil.copyfile(notice, notices/(library.name+"-"+notice.name))
-    for license_name in ("LGPL-2.1", "Apache-2.0"):
-        shutil.copyfile(Path("/usr/share/common-licenses")/license_name, notices/(license_name+".txt"))
-    print((out/"BUILD.txt").read_text(), (out/"SHA256SUMS").read_text(), sep="")
+    for lib in Path(".pio/libdeps/esp32-wroom-full").iterdir():
+        if lib.is_dir():
+            for file in lib.iterdir():
+                if file.is_file() and file.name.lower().startswith(("license","copying")):
+                    shutil.copyfile(file,notices/(lib.name+"-"+file.name))
+    for name in ["LGPL-2.1","Apache-2.0"]:
+        file=Path("/usr/share/common-licenses")/name
+        if file.is_file(): shutil.copyfile(file,notices/(name+".txt"))
+    shutil.copyfile("LICENSE",notices/"Sunrail-LICENSE.txt")
+    (out/"SHA256SUMS").write_bytes("".join(
+        f"{sha256(file.read_bytes()).hexdigest()}  {file.relative_to(out).as_posix()}\n"
+        for file in sorted(out.rglob("*")) if file.is_file()).encode())
+    print("Verified and staged dist/firmware")
+    print(sizes)
 
-
-if __name__ == "__main__":
-    dest = Path("dist/Sunrail")
-    if dest.exists():
-        raise SystemExit("Move the previous dist/Sunrail bundle before packaging")
-    dest.parent.mkdir(exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=dest.parent) as temp:
-        stage(Path(temp))
-        Path(temp).rename(dest)
+if __name__=="__main__":
+    main()

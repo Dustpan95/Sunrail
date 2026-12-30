@@ -1,0 +1,71 @@
+"""Verify the actual embedded dashboard against isolated profile fixtures and real packages."""
+import json, os, sys
+from pathlib import Path
+from playwright.sync_api import sync_playwright
+sys.path.insert(0, str(Path("tools").resolve()))
+from package import PROFILES
+
+html=Path("web/index.html").read_text()
+with sync_playwright() as pw:
+    br=pw.chromium.launch(executable_path=os.environ.get("CHROME_PATH"))
+    for name,(tag,chip,size,_) in PROFILES.items():
+        print("Testing",name)
+        wired=bool(chip)
+        full=not name.endswith("victron")
+        pins=(4,5,6,7) if wired else (16,17,26,27)
+        page=br.new_page(viewport={"width":390,"height":810})
+        errors,saves,posts=[],[],[]
+        page.on("pageerror",lambda err: errors.append(str(err)))
+        page.on("dialog",lambda dialog:dialog.accept())
+        def serve(route):
+            req=route.request
+            path=req.url.split("/")[-1]
+            if not path:
+                return route.fulfill(body=html,content_type="text/html")
+            reply=dict()
+            base=dict(profile=name,heltec=wired,wired=wired,name="Bench")
+            if req.method=="POST":
+                posts.append(path)
+                if path=="config": saves.append(req.post_data_json)
+                return route.fulfill(body="Saved")
+            if path=="config":
+                reply=dict(**base,bms=full,vrx=pins[0],vtx=pins[1],brx=pins[2],btx=pins[3],topic="solar",
+                           port=1883,period=5,timeZone=0,sunday=True,limitCap=0,relayPin=47 if wired else 25,
+                           relayMode=0,relayLow=wired,pulseMs=500,offMinute=60,onMinute=240,restartSoc=25,
+                           ntp="clock.example",inverterEfficiency=90,ssid="",host="",user="")
+            if path=="live":
+                reply=dict(d=dict(**base,ap=True,maintenance=True,ve={},jbd={},relay={},node="fixture",bms_enabled=full,
+                                  ota_open=True,slot_bytes=size,ota_target=tag.decode()),v={},b={},energy={},
+                           plant=dict(heat_switch=False,heat_state="switch_open",aux1={},aux2={}))
+            route.fulfill(content_type="application/json",body=json.dumps(reply))
+        page.route("**/*",serve)
+        page.set_default_timeout(4500)
+        page.goto("http://isolated.test/")
+        page.wait_for_selector("#chargerControl")
+        assert not errors, errors
+        for selector in ["#chargeFet","#setLimit","#p_heater","[name=bms]","[name=relayMode]"]:
+            assert page.locator(selector).is_visible()==full, (selector,errors)
+        if full:
+            assert ("GPIO41" if wired else "GPIO13") in page.inner_text("#plantStatus")
+        else:
+            assert page.inner_text("#sample")=="solar/victron/live"
+        assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
+        assert name in page.inner_text("#fw")
+        for other in PROFILES:
+            if other==name: continue
+            page.set_input_files("#image",f".pio/build/{other}/Sunrail-{other}.sru")
+            page.click("#install")
+            page.wait_for_function('document.querySelector("#toast").textContent.includes("Wrong OTA profile")')
+            page.evaluate('document.querySelector("#toast").textContent=""')
+        page.fill("[name=name]","Station")
+        page.click("form [type=submit]")
+        page.wait_for_timeout(300)
+        assert not errors and posts==["config"],(errors,posts,page.locator("#toast").text_content())
+        obj=saves[0]
+        assert obj["name"]=="Station" and obj["bms"]==full
+        assert [obj[k] for k in ("vrx","vtx","brx","btx")]==list(pins)
+        assert not any(obj[k] for k in ("bmsWrite","veWrite","remote","relayMode","relayWrite","limitCap"))
+        assert not obj["plant"]["heater"] and not obj["plant"]["probes"]
+        print("Passed settings save, controls and both foreign OTA rejections",name)
+        page.close()
+    br.close()

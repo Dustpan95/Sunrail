@@ -1,4 +1,6 @@
-# Signed MQTT controls · Sunrail 0.7.1
+# Signed MQTT controls · Sunrail
+
+The charger-only profile permits just `victron.read`, `victron.enable` and `victron.disable`. The remaining operations below apply to full profiles with the relevant hardware and permissions.
 
 The gateway publishes telemetry without any command subscription by default. Enabling signed requests adds one subscription and two non-retained response topics. This is a bench candidate. No controller, BMS or inverter has been switched during development.
 

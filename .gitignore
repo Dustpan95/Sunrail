@@ -1,5 +1,7 @@
 .pio/
-.vscode/
+.vscode/*
+!.vscode/tasks.json
+!.vscode/extensions.json
 __pycache__/
 .env*
 *.pem
@@ -11,3 +13,14 @@ include/Dashboard.h
 _site/
 dist/
 *.sqlite*
+
+Sunrail-Backups/
+backup.json
+*.partial
+*.sru
+firmware/
+*.partial.*
+*.pyc
+*.pyo
+.venv/
+sunrail-config*.json

@@ -1,18 +1,28 @@
 #!/bin/sh
 set -eu
 cd "$(dirname "$0")/.."
-out=$(mktemp)
-trap 'rm -f "$out"' EXIT
-python3 tools/package.py
-PYTHONPATH=. python3 tests/layout.py
-for test in wired wired_serial wire charger outputs plant schedule energy telemetry config provisioning ota; do
- source_test=$test
- profile=""
- if [ "$test" = wired_serial ]; then
-   source_test=wire
-   profile="-DSUNRAIL_HELTEC -DSUNRAIL_WIRED"
-   echo "Running the serial soak on the Heltec wired target"
- fi
- c++ -O2 $profile -std=c++14 -Wall -Wextra ${TEST_CXXFLAGS:-} -Itests/stubs -Iinclude -Isrc -I.pio/libdeps/esp32dev/ArduinoJson/src "tests/$source_test.cpp" -o "$out" -lcrypto
- "$out"
+out=$(mktemp -d)
+trap 'rm -rf "$out"' EXIT
+for profile in esp32-wroom-victron esp32-wroom-full heltec-v3; do
+  python3 tools/package.py "$profile"
 done
+PYTHONPATH=. python3 tests/layout.py
+run() {
+  label=$1; test=$2; shift 2
+  echo "Running $label"
+  c++ -O2 "$@" -std=c++14 -Wall -Wextra ${TEST_CXXFLAGS:-} -Itests/stubs -Iinclude -Isrc -I.pio/libdeps/esp32-wroom-full/ArduinoJson/src "tests/$test.cpp" -o "$out/$label" -lcrypto
+  "$out/$label"
+}
+run wrfull profile -DSUNRAIL_FULL
+run wrvic profile -DSUNRAIL_VICTRON
+for t in wired wire charger outputs plant schedule energy telemetry config provisioning victron; do run "$t" "$t"; done
+run s3wire wire -DSUNRAIL_HELTEC -DSUNRAIL_WIRED
+run s3commands outputs -DSUNRAIL_HELTEC -DSUNRAIL_WIRED
+run benchvic victron -DSUNRAIL_VICTRON
+run otahel ota -DSUNRAIL_HELTEC -DSUNRAIL_WIRED
+run otafull ota -DSUNRAIL_FULL
+run otave ota -DSUNRAIL_VICTRON
+if [ "${SUNRAIL_BROKER_TEST:-0}" = 1 ]; then
+  python3 tests/broker.py "$out/outputs"
+  python3 tests/broker.py "$out/s3commands"
+fi

@@ -60,7 +60,7 @@ struct Event {
 };
 struct Plant {
   Probe probe[2];
-#ifdef SUNRAIL_WIRED
+#if defined(SUNRAIL_WIRED) || defined(SUNRAIL_FULL)
   bool heatSwitch=false;
   char romLabel[2][17]={};
   void setSwitch(bool closed){
@@ -174,7 +174,7 @@ struct Plant {
     bool want=p.heater==1?bCold:p.heater==2?eCold:p.heater==3?(bCold||eCold):(bCold&&eCold);
     bool ready=heatReady.held(valid && heaterPermit && !trip && !heatOff,now,10);
     heatReason=!p.heater?"disabled":
-#ifdef SUNRAIL_WIRED
+#if defined(SUNRAIL_WIRED) || defined(SUNRAIL_FULL)
       !heatSwitch?"switch_open":
 #endif
       trip?"trip":!valid?"sensor":!heaterPermit?"interlock":
@@ -195,7 +195,7 @@ struct Plant {
     // bits. Only the heater may run, and only with charge OFF, discharge ON.
     chargeColdOnly=fresh && b.protect==0x0020;
     heaterPermit=permit || (ready && p.heatCold && chargeColdOnly && b.fets==2);
-#ifdef SUNRAIL_WIRED
+#if defined(SUNRAIL_WIRED) || defined(SUNRAIL_FULL)
     heaterPermit=heaterPermit && heatSwitch;
 #endif
     double hours=last && now-last<=2500 ? (now-last)/3600000.0 : 0;
@@ -257,9 +257,11 @@ struct Plant {
   }
   void reportPlant(JsonObject o,const Config &cfg,const Acquisition &bus) const {
     const auto &p=cfg.plant;
-#ifdef SUNRAIL_WIRED
+#if defined(SUNRAIL_WIRED) || defined(SUNRAIL_FULL)
     o["heat_switch"]=heatSwitch;
+#ifdef SUNRAIL_WIRED
     o["probe1_id"]=romLabel[0];o["probe2_id"]=romLabel[1];
+#endif
 #endif
     o["heater"]=heat;o["heat_state"]=heatReason;o["trip"]=trip;
     o["alarm"]=alarms;o["unacked"]=unacked;o["first"]=first;o["seq"]=sequence;

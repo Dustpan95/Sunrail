@@ -1,6 +1,6 @@
 # Local automation and commissioning
 
-Sunrail 0.7.1 targets classic ESP32-WROOM-32 with the standard 4 MiB partition layout. All new hardware, control permissions and network listeners start disabled. Existing configuration and energy records are retained. Open the **maintenance AP** by holding BOOT for three seconds after startup, release it, join the AP, then sign in at http://192.168.4.1/. Use Settings to configure hardware and save. This restarts the gateway. Power the gateway independently from a protected, appropriately fused supply.
+The full WROOM profile targets classic ESP32-WROOM-32 with the standard 4 MiB partition layout. All new hardware, control permissions and network listeners start disabled. Existing configuration and energy records are retained. Open the **maintenance AP** by holding BOOT for three seconds after startup, release it, join the AP, then sign in at http://192.168.4.1/. Use Settings to configure hardware and save. This restarts the gateway. Power the gateway independently from a protected, appropriately fused supply.
 
 **Automatic outputs can energize after boot.** Start with loads disconnected. A relay status bit reports software demand. A stuck output or welded contact requires independent protection. No commissioning on actual equipment has been performed for this build.
 
@@ -10,6 +10,7 @@ These fixed assignments are for a WROOM with the default UART pins. Configuratio
 
 | Function | Interface | Required hardware when enabled |
 |---|---|---|
+| Heater permissive | GPIO13 input, pulled high | Maintained SPST to logic GND. Open inhibits heat, closed permits Auto. Use independent overtemperature protection. |
 | Battery heater | GPIO32, active high | Isolated driver controlling a DC-rated switching device, independent thermostat and non-resetting thermal cutoff appropriate to the heater and pack, branch fuse, disconnect and suitable wiring |
 | Auxiliary 1 and 2 | GPIO33 and GPIO23, active high | Isolated drivers, correctly rated switching devices, inactive pull-downs and suppression for inductive coils |
 | External probes | GPIO18, then GPIO19 | One externally powered DS18B20 per pin, 3.3 V supply and a pull-up on each data line, typically 4.7 kΩ to 3.3 V. No parasite power. |

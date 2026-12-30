@@ -39,7 +39,7 @@ void soak(const string &basic) {
   Acquisition a;
   std::map<uint16_t, string> replies;
   replies[1] = ":5000050\n";
-  replies[4] = ":10000000054\n";
+  replies[4] = ":156A05E\n";
   for (auto r : regs)
     replies[r.id] = response(r.id, std::vector<uint8_t>(r.width, 1));
   for (int i = 0x104f; i <= 0x106e; ++i)

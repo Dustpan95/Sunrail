@@ -58,6 +58,15 @@ struct Hex {
     return 0;
   }
 };
+// RspDone for :4 after checksum validation. The Victron HEX manual shows
+// the short little-endian form. Some controllers frame a PID as 00 LL HH FF.
+// Do not scan arbitrary payloads looking for a familiar product ID.
+inline uint16_t productId(const uint8_t *b, int n) {
+  if (n < 4 || b[0] != 1) return 0;
+  if (n == 4) return le(b + 1);
+  if (n == 6 && b[1] == 0 && b[4] == 0xff) return le(b + 2);
+  return 0;
+}
 struct Jbd {
   uint8_t bytes[135] = {};
   size_t n = 0;

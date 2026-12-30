@@ -77,9 +77,10 @@ void setupRelay() {
   relay.ready = true;
 }
 bool canUpload() {
-#ifdef SUNRAIL_HELTEC
-  return false; // WROOM image policy must never accept an S3 upload.
+#if defined(SUNRAIL_HELTEC) && !defined(SUNRAIL_WIRED)
+  return false;
 #endif
+  if (relay.active.load() || relay.heat || relay.aux[0].on || relay.aux[1].on) return false;
   return !bus.writing() && ap && sunrail::openWindow(maintenance, millis(), openedAt) &&
          !ota.pending && !rebootAt;
 }
@@ -200,7 +201,9 @@ void diag(JsonObject o) {
   o["maintenance"] = maintenance;
   o["ota_open"] = canUpload();
   o["pending"] = ota.pending;
-  o["version"] = "0.7.2-bench";
+  o["version"] = sunrail::Version;
+  o["profile"] = sunrail::Profile;
+  o["ota_target"] = sunrail::Target;
 #ifdef SUNRAIL_HELTEC
   o["heltec"]=true;
 #ifdef SUNRAIL_WIRED
@@ -403,10 +406,7 @@ void scan() {
 void setupWeb() {
   const char *fields[] = {"X-Sunrail", "Content-Type"};
   http.collectHeaders(fields, 2);
-#ifdef SUNRAIL_WIRED
-  for(const char *url : {"/api/ota","/api/charger"})
-    http.on(url,HTTP_POST,[]{http.send(403,"text/plain","Unavailable on wired Heltec.");});
-#elif defined(SUNRAIL_HELTEC)
+#if defined(SUNRAIL_HELTEC) && !defined(SUNRAIL_WIRED)
   http.on("/api/ble",HTTP_POST,[]{
     if(!auth(true))return;
     if(!setupClient()) {http.send(403,"text/plain","Use the setup AP for Bluetooth discovery.");return;}
@@ -470,7 +470,6 @@ void setupWeb() {
     else if (r==Outcome::Output) http.send(200,"text/plain","Relay commanded. Inverter state unknown.");
     else http.send(409,"text/plain","Check output settings, battery status and cooldown.");
   });
-#ifndef SUNRAIL_WIRED
   http.on("/api/charger", HTTP_POST, [] {
     if (!auth(true)) return;
     const String body = http.arg("plain");
@@ -484,7 +483,6 @@ void setupWeb() {
     if (result == 202) message = "Request accepted. Wait for charger readback.";
     http.send(result, "text/plain", message);
   });
-#endif
 #endif
   http.on("/api/restart", HTTP_POST, [] {
     if (!auth(true))
@@ -667,10 +665,8 @@ void button() {
   }
 }
 void restartGateway() {
-#ifdef SUNRAIL_WIRED
   relay.release();hardware.allOff();
-#endif
-  if (!ota.pending) energyStore.save(bus.energy, uptimeMs(), true);
+  if (cfg.bms && !ota.pending) energyStore.save(bus.energy, uptimeMs(), true);
   ESP.restart();
 }
 void network() {
@@ -734,6 +730,7 @@ void setup() {
   node.toLowerCase();
   Serial.printf("%s | Type RESET-LOGIN + Enter to regenerate admin login.\n",
                 node.c_str());
+  Serial.printf("Sunrail %s / %s\n", sunrail::Version, sunrail::Profile);
   Serial2.begin(19200, SERIAL_8N1, cfg.vrx, cfg.vtx);
 #if defined(SUNRAIL_HELTEC) && !defined(SUNRAIL_WIRED)
   heltec::start(cfg);
@@ -844,7 +841,7 @@ void loop() {
                 !ota.receiving && !ota.ready && !rebootAt,cfg,bus,relay);
   commandTick();
   publishTick();
-  if (!ota.pending && !ota.receiving && !ota.ready)
+  if (cfg.bms && !ota.pending && !ota.receiving && !ota.ready)
     energyStore.save(bus.energy, uptimeMs());
   http.handleClient();
   ota.service((ap || WiFi.isConnected()) && ESP.getFreeHeap() > 30000 &&

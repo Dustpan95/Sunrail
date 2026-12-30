@@ -1,10 +1,9 @@
 #pragma once
 #include "Protocol.h"
+#include "BuildProfile.h"
 namespace sunrail {
-constexpr size_t HeaderSize = 48, SlotSize = 0x140000;
+constexpr size_t HeaderSize = 48;
 constexpr uint32_t MaintenanceMs = 10 * 60 * 1000;
-constexpr char Target[] = "SR-WROOM-V1!";
-static_assert(sizeof(Target) == 13, "12 byte target");
 inline bool openWindow(bool armed, uint32_t now, uint32_t start) {
   return armed && uint32_t(now - start) < MaintenanceMs;
 }
@@ -16,7 +15,7 @@ inline bool slotPair(uint32_t from, size_t fromSize, uint32_t to, size_t toSize)
 inline bool validImage(const uint8_t *p, size_t n) {
   // ESP image header followed by a segment header and esp_app_desc_t.
   return n >= 36 && p[0] == 0xe9 && p[1] > 0 && p[1] <= 16 &&
-         wire::le(p + 12) == 0 && p[23] == 1 &&
+         wire::le(p + 12) == ChipId && p[23] == 1 &&
          wire::u32(p + 32) == 0xabcd5432u;
 }
 struct Envelope {

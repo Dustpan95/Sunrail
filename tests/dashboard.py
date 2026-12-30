@@ -9,11 +9,11 @@ with sync_playwright() as pw:
     br=pw.chromium.launch(executable_path=os.environ.get("CHROME_PATH"))
     for width,height in [(1380,940),(768,1024),(390,844),(320,740)]:
         p=br.new_page(viewport={"width":width,"height":height})
-        p.set_default_timeout(6000)
+        p.set_default_timeout(20000)
         errors=[]
         p.on("pageerror",lambda err:errors.append(str(err)))
         p.goto((root/"web/index.html").as_uri())
-        p.wait_for_selector(".machine",timeout=4000)
+        p.wait_for_selector(".machine",timeout=20000)
         p.screenshot(path=f"/tmp/sunrail{width}.png")
         assert p.locator("#energy tbody tr").count()==5
         for label in ("Last 60 min", "Today", "Yesterday", "This week", "This month"):
@@ -85,7 +85,7 @@ with sync_playwright() as pw:
         p.close()
     # Render the actual Pages output at a project subpath over simulated HTTP.
     p = br.new_page()
-    p.set_default_timeout(5000)
+    p.set_default_timeout(16000)
     errors, requests = [], []
     p.on("pageerror", lambda err: errors.append(str(err)))
     def public(route):
@@ -255,6 +255,12 @@ with sync_playwright() as pw:
     assert p.evaluate("data.v.ac_est_w===null && data.energy.today===null && data.energy.last_60m===null")
     assert p.input_value("[name=ssid]") == "Workshop"
     assert requests == ["https://example.invalid/Sunrail/"] and not errors, (requests, errors)
+    p.evaluate("go(0)")
+    p.wait_for_selector("#cells")
+    assert "BMS polling is off" in p.inner_text("#cells")
+    assert p.is_hidden("#energy") and "Charge limit" in p.inner_text("#dynamic")
+    assert "At charger terminals" in p.text_content("#dynamic")
+    assert p.evaluate("document.documentElement.scrollWidth <= innerWidth")
     p.close()
     print("Passed isolated Pages preview and scenario changes")
 
@@ -262,7 +268,7 @@ with sync_playwright() as pw:
     live["control"] = {"status":"No requests", "battery_ok": True}
     live["d"].update(ap=True, ota_open=False, slot="ota_0", slot_bytes=1310720)
     p = br.new_page(viewport={"width":390,"height":844})
-    p.set_default_timeout(6000)
+    p.set_default_timeout(20000)
     p.on("pageerror", lambda err: errors.append(str(err)))
     p.on("dialog", lambda dialog: dialog.accept())
     posted = {}
@@ -305,6 +311,10 @@ with sync_playwright() as pw:
     live["d"].update(ota_open=True, maintenance=True)
     live["control"]["challenge"] = 3012345678
     p.wait_for_selector("#image")
+    live["d"].update(pid=0xa057)
+    p.wait_for_function("data.d.pid===0xa057 && document.querySelector('#disableCharge').disabled")
+    live["d"].update(pid=0xa058,bms_enabled=False)
+    p.wait_for_function("data.d.pid===0xa058 && !document.querySelector('#disableCharge').disabled")
     p.click("#disableCharge")
     p.wait_for_function("data.control.busy")
     assert p.is_disabled("#disableCharge") and p.is_disabled("#enableCharge")

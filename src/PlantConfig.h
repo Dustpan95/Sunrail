@@ -39,6 +39,9 @@ struct PlantConfig {
   bool i2c() const { return rtc || oled || fram; }
   bool outputs() const { return heater || rule[0].first || rule[1].first; }
   bool reserved(int pin) const {
+#ifdef SUNRAIL_FULL
+    if(heater && pin==13) return true;
+#endif
     return (heater && pin==32) || (rule[0].first && pin==33) ||
            (rule[1].first && pin==23) || (probes && pin==18) ||
            (probes==2 && pin==19) || (i2c() && (pin==21 || pin==22));

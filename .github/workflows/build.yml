@@ -3,40 +3,46 @@ on: [push, pull_request, workflow_dispatch]
 permissions:
   contents: read
 jobs:
-  esp32:
+  platformio:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: pip install platformio==6.2.0
-      - run: pio run
-      - run: sh tools/test.sh
+      - name: Install build and simulation tools
+        run: |
+          pip install platformio==6.1.19 amqtt==0.11.3 paho-mqtt==2.1.0 playwright
+          python -m playwright install --with-deps chromium
+      - name: Compile all three environments
+        run: python tools/ide_build.py all
+      - name: Verify profiles, telemetry, controls, loopback MQTT and OTA failures
+        run: sh tools/test.sh
         env:
           TEST_CXXFLAGS: -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer -no-pie
           UBSAN_OPTIONS: halt_on_error=1
-      - uses: actions/upload-artifact@v4
-        with:
-          name: sunrail-esp32dev
-          path: |
-            .pio/build/esp32dev/firmware.bin
-            .pio/build/esp32dev/bootloader.bin
-            .pio/build/esp32dev/partitions.bin
-            .pio/build/esp32dev/Sunrail-WROOM.sru
-      - name: Loopback broker with simulated UARTs and GPIO
+          SUNRAIL_BROKER_TEST: '1'
+      - name: Test offline demo and device dashboards with mocked APIs
         run: |
-          python -m venv /tmp/loopback
-          /tmp/loopback/bin/pip install amqtt==0.11.3 paho-mqtt==2.1.0
-          c++ -std=c++14 -Itests/stubs -Iinclude -Isrc -I.pio/libdeps/esp32dev/ArduinoJson/src tests/outputs.cpp -lcrypto -o /tmp/sunrail-output-test
-          /tmp/loopback/bin/python tests/broker.py /tmp/sunrail-output-test
+          python tools/demo.py
+          python tests/dashboard.py
+          python tests/heltec_ui.py
+          python tests/profiles_ui.py
       - run: python tools/release.py
       - uses: actions/upload-artifact@v4
         with:
-          name: Sunrail-0.7.2-bench
-          path: dist/
-          include-hidden-files: true
+          name: Sunrail-all-profiles
+          path: dist/firmware/
           if-no-files-found: error
+  backup:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install esptool==5.7.0
+      - run: python backup/test_backup.py
   gateway:
     runs-on: ubuntu-latest
     steps:
@@ -46,13 +52,3 @@ jobs:
           python-version: '3.12'
       - run: pip install -r gateway/requirements.txt
       - run: python tests/gateway.py --opc
-  browser:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-      - run: pip install playwright
-      - run: python -m playwright install --with-deps chromium
-      - run: python tools/demo.py && python tests/dashboard.py && python tests/heltec_ui.py

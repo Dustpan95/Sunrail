@@ -67,7 +67,7 @@ with sync_playwright() as pw:
                     saves.append(route.request.post_data_json)
                     return route.fulfill(body="Saved")
                 reply=dict(heltec=True,wired=True,bms=True,vrx=4,vtx=5,brx=6,btx=7,
-                           name="Heltec",topic="solar",port=1883,period=5,timeZone=0,sunday=True,
+                           limitCap=0,name="Heltec",topic="solar",port=1883,period=5,timeZone=0,sunday=True,
                            relayPin=47,relayMode=0,relayLow=True,pulseMs=500,offMinute=60,onMinute=240,
                            restartSoc=25,ntp="clock.example",inverterEfficiency=90,ssid="",host="",user="")
             if path=="live":
@@ -81,7 +81,9 @@ with sync_playwright() as pw:
         page.on("dialog",lambda d: d.accept())
         page.wait_for_selector("#p_heater")
         assert "Open · inhibited" in page.inner_text("#plantStatus")
-        assert not page.locator("#fw,#findBms,#setLimit,#chargeFet,#chargerControl,[name=inputs]").count()
+        assert not page.locator("#findBms,[name=inputs]").count()
+        for selector in ["#fw","#setLimit","#chargeFet","#chargerControl"]:
+            assert page.locator(selector).count()==1, (selector,errors)
         assert page.locator("[name=brx]").input_value()=="6"
         page.select_option("#p_heater","3")
         page.select_option("#p_probes","2")

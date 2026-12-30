@@ -1,6 +1,6 @@
 # Charger, BMS and inverter control
 
-Sunrail 0.7.1 keeps writes off during ordinary monitoring. Operators can use the physically opened maintenance AP or explicitly enable [signed MQTT requests](MQTT-Control.md). Allowed writes cover the Victron software switch and maximum charge current, JBD charge and discharge FETs, and a separate inverter relay. Protection thresholds, chemistry, calibration and factory-mode programming remain outside this interface.
+Sunrail keeps writes off during ordinary monitoring. Operators can use the physically opened maintenance AP or explicitly enable [signed MQTT requests](MQTT-Control.md). Allowed writes cover the Victron software switch and maximum charge current, JBD charge and discharge FETs, and a separate inverter relay. Protection thresholds, chemistry, calibration and factory-mode programming remain outside this interface.
 
 **Bench candidate.** Test with an isolated interface on a supervised spare system. Keep independent protection, a way to check and restore the charger locally, and sufficient battery reserve. Disabling charging can deplete a battery supplying an inverter. The software switch does not isolate PV or battery terminals. Ending the maintenance window does not undo a command.
 
@@ -51,7 +51,7 @@ At 0.75 A idle and 12.8 V, three hours saves at most 2.25 Ah or 28.8 Wh per ordi
 
 Read [Build](Build.md). The ESP32 may already connect battery negative to inverter negative through USB and a non-isolated BMS UART. Determine the reference of every interface from the exact hardware documents. Verify isolation with all energy sources disconnected. A non-isolated 12 V to 5 V buck can create the same path. Use an isolated BMS interface when the UART references B− and the gateway supply references C− or P−. Isolate VE.Direct separately. Never rely on a small signal ground to carry load current.
 
-Verify the controller identity and firmware under Diagnostics. Sunrail accepts product IDs 0xA056 and 0xA07E and application firmware 1.44 or later. Other devices remain telemetry-only. Use a standalone controller with normal VE.Direct serial pin functions. Do not change an existing interlock to make a command work.
+Verify the controller identity and firmware under Diagnostics. Switching recognizes product IDs 0xA056, 0xA07E and 0xA058 with firmware 1.44 or later. Limit writes require a full build, a live compatible BMS, a commissioned ceiling and ID 0xA056 or 0xA07E. Other devices remain telemetry-only. Use a standalone controller with normal VE.Direct serial pin functions. Do not change an existing interlock to make a command work.
 
 ## Operate a commissioned gateway
 

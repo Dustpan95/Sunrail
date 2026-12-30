@@ -47,10 +47,11 @@ static void configuration(){
   assert(d["wired"]==true && !d.containsKey("bleMac") && !d.containsKey("admin"));
   auto valid=[&]{Config copy=cfg;return copy.read(d.as<JsonObject>());};
   assert(valid());
-  for(auto key:{"vrx","vtx","brx","btx","relayPin","limitCap"}){
+  for(auto key:{"vrx","vtx","brx","btx","relayPin"}){
     int old=d[key];d[key]=1;assert(!valid());d[key]=old;
   }
-  for(auto key:{"bmsWrite","veWrite"}){d[key]=true;assert(!valid());d[key]=false;}
+  for(auto key:{"bmsWrite","veWrite"}){d[key]=true;assert(valid());d[key]=false;}
+  d["limitCap"]=31;assert(!valid());d["limitCap"]=20;assert(valid());d["limitCap"]=0;
   d["relayLow"]=false;assert(!valid());d["relayLow"]=true;
   d["plant"]["ambient"]=1;assert(!valid());
   d["plant"]["probes"]=2;d["plant"]["heater"]=3;d["relayMode"]=1;

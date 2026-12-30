@@ -1,4 +1,6 @@
-# Sunrail 0.7.1 regression report
+# Historical Sunrail 0.7.1 regression report
+
+For the unified firmware use the [current verification guide](../VERIFICATION.md). The old commands below apply to the original release.
 
 The heater regression parses a simulated JBD 03 payload, checks all 65,536 protection words with discharge only and all 256 FET bytes with protection 0x0020, and exercises reserve, update, I/O fault, stale status, manual OFF, high trip, four source modes and recovery through the thermostat deadband. Chromium tests the simulator with the option disabled and enabled, isolated and combined faults, disconnected probes and recovery. The companion WebSocket test checks separate auxiliary and heater permissions.
 

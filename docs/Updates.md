@@ -2,7 +2,7 @@
 
 ## First installation
 
-Use a classic ESP32-WROOM-32 board with 4 MB flash and the project partition layout. Follow [Build](Build.md) first. The initial install, including migration from 0.1.0, needs USB. Existing BMS firmware will be replaced. Preserve a private backup and verify pin assignments before attaching equipment.
+Check the profile and flash size in [the build matrix](../README.md). Use USB for a first installation. Verify a private backup before replacing any working firmware. Disconnect all loads. Avoid the merged first-install image on any board whose settings you want to retain.
 
 1. Open a 115200 baud serial monitor during first boot. Save the printed setup key and separate admin password. The SSID starts with `sunrail-`. If you miss the keys, send `RESET-LOGIN` followed by a newline. This rotates both keys and keeps the network and MQTT settings.
 2. Join that Wi-Fi network and stay connected if the phone reports no internet. If the captive portal does not appear or cannot prompt for a login, open **http://192.168.4.1/** in a normal browser. Log in as **admin**.
@@ -13,11 +13,13 @@ Use a classic ESP32-WROOM-32 board with 4 MB flash and the project partition lay
 
 The device initializes credentials when settings are absent. If an existing record cannot be read or validated, startup stops before enabling UART polling or the web interface. Check the USB message at 115200 baud. First try restarting with a stable supply. Preserve a private flash backup before repair. Reinstall a known compatible application with the same partition map if needed. A full erase or merged image would destroy settings. A trial boot leaves the configuration unchanged and requests rollback if it cannot load it. Credential rotation is blocked while a trial boot is pending.
 
+Full WROOM retains the original `sunrail/config` record. Victron-only uses `sunrail/veonly` and can read eligible WROOM settings on first use without overwriting the full record. It removes BMS and automation assignments. Wired Heltec uses `sunrail/v3wired`. Switching profiles is a deliberate USB operation. Confirm the profile and recheck all outputs before reconnecting devices. If GPIO13 was previously assigned to a UART or relay with heating enabled, reassign it before moving to the new full WROOM environment.
+
 A change of Wi-Fi network or broker endpoint (including port) requires re-entering the corresponding password or explicitly clearing it if one was saved. This avoids sending an old password to a new destination.
 
 ## Install an update
 
-Use a trusted build. Run `pio run` and `python tools/package.py` or download the firmware artifact from a successful build on the project main branch. Choose `Sunrail-WROOM.sru` under `.pio/build/esp32dev/` or in the unzipped artifact. Never rename a raw .bin. The SHA-256 digest detects accidental corruption. Packages have no publisher signature.
+Build the exact environment in PlatformIO. Select its `Sunrail-<profile>.sru` from `.pio/build/<profile>/` or the corresponding release folder. Every profile has a distinct identifier. Older generic WROOM firmware expects a different identifier and the older wired V3 did not expose OTA. Plan a backed-up USB migration to this version for those devices. Never rename a .bin or edit an OTA header. Release all relay requests and inhibit automation before entering maintenance. The SHA-256 digest detects accidental corruption. It cannot authenticate the publisher.
 
 1. Ensure stable power. After startup, hold the board's **BOOT** button (GPIO0) for three seconds and release. Holding BOOT during reset can enter serial download mode. Maintenance disconnects normal Wi-Fi and MQTT. Expect telemetry gaps.
 2. Join the setup AP, log in at **http://192.168.4.1/** and open **Settings → Firmware & updates**. Select the .sru file and choose **Verify and install**. The maintenance window lasts ten minutes. A regular LAN client cannot install firmware.
@@ -30,7 +32,7 @@ Temperature units change immediately and are stored per browser origin when stor
 
 ## Bench acceptance
 
-Both application slots are 1,310,720 bytes, starting at 0x10000 and 0x150000. The packaging tool reads the generated partitions.bin alongside firmware.bin and checks the partition table, NVS area, OTA selector and 4 MiB flash boundary. The 48-byte package header is stripped before writing. The dashboard travels with the application. The package excludes bootloader and partition table changes.
+Each WROOM slot is 1,310,720 bytes at 0x10000 or 0x150000 on 4 MiB flash. Heltec V3 slots are 3,342,336 bytes each at 0x10000 and 0x340000 on 8 MiB flash. The packaging tool checks both application slots, NVS, the OTA selector, the ESP chip ID, profile, flash boundary and embedded image digest. The receiver strips the 48-byte envelope. OTA changes only the application, including the dashboard.
 
 Automatic rollback depends on bootloader support. For a pending image the application requests confirmation after 20 seconds once its service loop runs, Wi-Fi or setup AP is available, free heap exceeds 30,000 bytes and MQTT task allocation has no reported failure. It requests rollback if still pending after 120 seconds. This check does not verify sensor accuracy or broker connectivity.
 

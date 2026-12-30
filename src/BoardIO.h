@@ -7,7 +7,7 @@
 #include <driver/gpio.h>
 #include <esp_timer.h>
 #include <sys/time.h>
-#ifdef SUNRAIL_WIRED
+#if defined(SUNRAIL_WIRED) || defined(SUNRAIL_FULL)
 #include "heltec/Wired.h"
 #endif
 
@@ -122,19 +122,24 @@ struct BoardIO {
 #ifdef SUNRAIL_WIRED
   int pins[3]={wired::heater,wired::auxiliary1,wired::auxiliary2};
   static constexpr int inactive=1;
-  wired::Switch permitSwitch;
-  wired::ProbeBus thermometers;
-  std::atomic<bool> opened{true};
+  static constexpr int switchPin=wired::permissive;
   bool inverterEnabled=false;
-  void guardSwitch(){
-    if(gpio_get_level(gpio_num_t(wired::permissive))){
-      opened=true;
-      if(enabled[0])gpio_set_level(gpio_num_t(wired::heater),inactive);
-    }
-  }
 #else
   int pins[3]={32,33,23};
   static constexpr int inactive=0;
+  static constexpr int switchPin=13;
+#endif
+#if defined(SUNRAIL_WIRED) || defined(SUNRAIL_FULL)
+  wired::Switch permitSwitch;
+  wired::ProbeBus thermometers;
+  std::atomic<bool> opened{true};
+  bool monitorSwitch=false;
+  void guardSwitch(){
+    if(monitorSwitch && gpio_get_level(gpio_num_t(switchPin))){
+      opened=true;
+      if(enabled[0])gpio_set_level(gpio_num_t(pins[0]),inactive);
+    }
+  }
 #endif
   esp_timer_handle_t watchdog=nullptr;
   void allOff() {
@@ -149,10 +154,19 @@ struct BoardIO {
     enabled[0]=p.heater;enabled[1]=p.rule[0].first;enabled[2]=p.rule[1].first;
 #ifdef SUNRAIL_WIRED
     inverterEnabled=r.ready;
+    monitorSwitch=true;
+#elif defined(SUNRAIL_FULL)
+    monitorSwitch=enabled[0];
+#endif
+#if defined(SUNRAIL_WIRED) || defined(SUNRAIL_FULL)
+    if(monitorSwitch){
     gpio_config_t sw{};
-    sw.mode=GPIO_MODE_INPUT;sw.pin_bit_mask=1ULL<<wired::permissive;
+    sw.mode=GPIO_MODE_INPUT;sw.pin_bit_mask=1ULL<<switchPin;
     sw.pull_up_en=GPIO_PULLUP_ENABLE;
     if(gpio_config(&sw)!=ESP_OK)timeout=true;
+    }
+#endif
+#ifdef SUNRAIL_WIRED
     for(int i=0;i<3;++i)if(enabled[i]){
       gpio_config_t driver{};
       driver.mode=GPIO_MODE_OUTPUT;
@@ -203,7 +217,7 @@ struct BoardIO {
     args.name="io-guard";args.arg=this;
     args.callback=[](void *ptr){
       BoardIO *io=(BoardIO*)ptr;
-#ifdef SUNRAIL_WIRED
+#if defined(SUNRAIL_WIRED) || defined(SUNRAIL_FULL)
       io->guardSwitch();
 #endif
       if(uint32_t(millis()-io->heartbeat.load())>2200){
@@ -212,7 +226,7 @@ struct BoardIO {
       }
     };
     heartbeat=millis();
-#ifdef SUNRAIL_WIRED
+#if defined(SUNRAIL_WIRED) || defined(SUNRAIL_FULL)
     const int period=10000;
 #else
     const int period=200000;
@@ -228,11 +242,13 @@ struct BoardIO {
   }
   void read(const PlantConfig &p,Relay &r,Acquisition &bus,bool sync) {
     if(timeout)r.ioFault=true;
-#ifdef SUNRAIL_WIRED
-    const bool closed=!gpio_get_level(gpio_num_t(wired::permissive));
+#if defined(SUNRAIL_WIRED) || defined(SUNRAIL_FULL)
+    const bool closed=monitorSwitch && !gpio_get_level(gpio_num_t(switchPin));
     const bool openedSince=opened.exchange(false);
     r.setSwitch(permitSwitch.sample(closed && !openedSince && !timeout,uptimeMs()));
+#ifdef SUNRAIL_WIRED
     if(timeout){ r.release();r.ready=false;r.resume=false; }
+#endif
 #endif
     if(p.feedback){
       r.confirmed=digitalRead(39)==HIGH;r.sensed=true;
@@ -273,11 +289,11 @@ struct BoardIO {
     heartbeat=millis();
     if(inhibit || timeout || r.ioFault){allOff();return;}
     bool levels[]={r.heat,r.aux[0].on,r.aux[1].on};
-#ifdef SUNRAIL_WIRED
+#if defined(SUNRAIL_WIRED) || defined(SUNRAIL_FULL)
     levels[0]=levels[0] && r.heatSwitch && !opened.load();
 #endif
     for(int i=0;i<3;++i)if(enabled[i])gpio_set_level(gpio_num_t(pins[i]),levels[i]!=inactive);
-#ifdef SUNRAIL_WIRED
+#if defined(SUNRAIL_WIRED) || defined(SUNRAIL_FULL)
     guardSwitch();
     if(timeout)allOff();
 #endif

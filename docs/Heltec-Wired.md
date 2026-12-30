@@ -1,8 +1,8 @@
 # Sunrail • Heltec V3 wired controller
 
-Experimental ESP32-S3 target for the **WiFi LoRa 32 V3**. Check the actual revision, radio band and antenna before use. The two serial links are read-only. Relay commands are live once commissioned. No BMS or charger writes, Heltec OTA, external meters, FRAM, discrete expansion or Modbus on this target.
+The **WiFi LoRa 32 V3** profile targets ESP32-S3 with 8 MiB flash. Both serial links poll by default. Guarded writes require commissioning. [Command controls](Control.md) and [profile-bound OTA](Updates.md) use the maintenance AP. External meters, FRAM, discrete expansion and Modbus are unavailable on this profile.
 
-Build with `pio run -e heltec_v3` or `pio run -e heltec_v3_mesh` for [optional outgoing radio reports](Heltec.md#optional-onboard-meshtastic-reports). Keep the original Bluetooth monitor with `pio run -e heltec_v3_ble`. Disconnect its MCP23017 and Bluetooth dongle before converting. Never install WROOM images or use a WROOM pin map on this device.
+Run `pio run -e heltec-v3`. Disconnect any legacy MCP23017 and JBD Bluetooth dongle before converting. Keep the stock IPEX antenna. This build leaves the radio idle. Use the PDF for physical connections. Earlier firmware annotations, enclosure dimensions and assembly notes apply only to the revision shown there.
 
 [Wiring diagram and 1:1 mounting template (PDF)](wiring/Sunrail-V3-Wiring.pdf) · [Rev B enclosure and assembly guide](../enclosure/) · [Diagram source](wiring/draw.py)
 
