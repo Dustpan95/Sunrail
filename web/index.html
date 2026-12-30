@@ -1408,6 +1408,7 @@
           link("VE.Direct · UART2", d.ve) +
           (d.heltec ? link("JBD Bluetooth · "+esc(d.ble_state),d.jbd) : d.bms_enabled ? link("JBD · UART1", d.jbd) : '<div class="box"><h2>JBD · UART1</h2><p class="mt">Polling disabled in Settings.</p></div>') +
           '</div><div class="grid"><div class="box"><h2>Gateway</h2>' +
+          (d.mesh ? line("Mesh · queued / refused",esc(d.mesh)+" · "+d.mesh_queued+" / "+d.mesh_refused) : "") +
           line("IP address", esc(d.ip)) +
           line("Wi-Fi signal", fmt(d.rssi, 0) + " dBm") +
           line("Uptime", fmt(d.uptime / 3600, 2) + " h") +

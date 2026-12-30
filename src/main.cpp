@@ -26,6 +26,9 @@
 
 #ifdef SUNRAIL_HELTEC
 #include "heltec/Bluetooth.h"
+#ifdef SUNRAIL_MESH
+#include "heltec/Mesh.h"
+#endif
 #endif
 Acquisition bus;
 Config cfg;
@@ -196,6 +199,11 @@ void diag(JsonObject o) {
 #ifdef SUNRAIL_HELTEC
   o["heltec"]=true;
   o["ble_state"]=heltec::status();
+#ifdef SUNRAIL_MESH
+  o["mesh"]=air::status();
+  o["mesh_queued"]=air::accepted.load();
+  o["mesh_refused"]=air::refused.load();
+#endif
 #endif
   o["slot"] = esp_ota_get_running_partition()->label;
   auto next = esp_ota_get_next_update_partition(nullptr);
@@ -722,10 +730,20 @@ void loop() {
     return;
   }
   static String input;
+  static bool tooLong=false;
   while (Serial.available()) {
     char c = Serial.read();
     if (c == '\r' || c == '\n') {
-      if (input == "RESET-LOGIN") {
+#ifdef SUNRAIL_MESH
+      if (!tooLong && input.startsWith("MESH-")) {
+        if(air::provision(input.c_str())){
+          Serial.println("Radio settings stored. Restarting.");
+          delay(100);
+          restartGateway();
+        }else Serial.println("Invalid radio settings or storage failure.");
+      }
+#endif
+      if (!tooLong && input == "RESET-LOGIN") {
         if (ota.pending || rebootAt || bus.writing())
           Serial.println("Wait for boot confirmation or restart.");
         else if (!cfg.resetKey())
@@ -736,13 +754,23 @@ void loop() {
         }
       }
       input = "";
-    } else if (input.length() < 40)
+      tooLong=false;
+    } else if (input.length()<80 && c!=0)
       input += c;
+    else tooLong=true;
   }
   if (!ota.pending && cfg.relayMode && !relay.ready && !relay.drive) setupRelay();
   if(!hardware.initialized && !ota.pending)hardware.begin(cfg.plant,relay);
 #ifdef SUNRAIL_HELTEC
   heltec::receive(bus);
+#ifdef SUNRAIL_MESH
+  static bool radioStarted=false;
+  if(!radioStarted && hardware.initialized && !ota.pending){
+    radioStarted=true;
+    air::start();
+  }
+  air::publish(bus);
+#endif
 #endif
   bool chargerBusy=bus.control.busy(),fetBusy=bus.fet.busy();
   bus.tick(cfg.bms, remote.pending ? (mqttWindow() && remote.session==sessions.load()) : commandWindow());

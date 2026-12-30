@@ -1,5 +1,7 @@
 # Sunrail · Solar Battery System Telemetry
 
+**[Heltec V3 · One-board monitor](docs/Heltec.md)** · VE.Direct HEX, wireless JBD, OLED, web and MQTT. Read-only equipment access.
+
 **Experimental hardware branch** · [Board builds, I/O allocation, temperature roles and Meshtastic](docs/FieldBench.md). The release information below describes main.
 
 

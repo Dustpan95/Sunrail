@@ -1,6 +1,7 @@
 #include "Acquisition.h"
 #include "Config.h"
 #include "heltec/Battery.h"
+#include "heltec/MeshPolicy.h"
 #include <cassert>
 #include <iostream>
 #include <vector>
@@ -66,6 +67,27 @@ int main(){
   r.sample.apply(bus);
   assert(bus.bmsOK() && bus.pack.soc==73 && bus.pack.a==-2 && bus.pack.protect==32);
   assert(bus.pack.temps[0]==-1 && bus.pack.count==4 && bus.pack.mv[0]==3272);
+  air::Channel channel;
+  assert(!channel.valid() && !channel.parse("MESH-US 1 short"));
+  std::string nonkey(64,'0');
+  assert(!channel.parse(("MESH-US 1 "+nonkey).c_str()));
+  nonkey[3]='1';
+  for(auto prefix:{"MESH-US 0 ","MESH-US 105 ","MESH-US -1 ","MESH-US 0001 ","MESH-RX 1 "})
+    assert(!channel.parse((prefix+nonkey).c_str()));
+  assert(channel.parse(("MESH-US 104 "+nonkey).c_str()) && channel.slot==104);
+  air::Report report;
+  air::Pace pace;
+  bus.samples[0]={53.25,clockMs,0};bus.samples[1]={330.0,clockMs,0};
+  report.fill(bus,clockMs);
+  assert(strstr(report.text,"73%") && strstr(report.text,"BMS 0020") && strstr(report.text,"330W"));
+  assert(pace.due(report,clockMs) && !pace.due(report,clockMs+1000));
+  assert(!pace.due(report,clockMs+900000)); // expired
+  report.at+=119999;
+  assert(!pace.due(report,report.at));
+  report.flags=0;
+  assert(!pace.due(report,report.at) && pace.due(report,report.at+1));
+  report.at+=900001;
+  assert(pace.due(report,report.at));
   auto corrupt=status;corrupt[8]++;
   for(auto bad:{corrupt,reply(3,27,false),reply(4,10)}){
     r.arm(bad[1]==4?b:a,clockMs);
@@ -75,6 +97,9 @@ int main(){
   }
   r.arm(a,clockMs);assert(!r.feed(status.data(),status.size(),clockMs-3));
   clockMs+=6001;assert(!bus.bmsOK());
+  clockMs+=4000;
+  report.fill(bus,clockMs);
+  assert(!report.text[0]);
   r.reset();r.sample.apply(bus);assert(!bus.lastBasic && !bus.cellsAt && !bus.pack.v);
   for(int i=0;i<5000;i++){
     clockMs+=500;
