@@ -19,8 +19,39 @@ inline Stream &localConsole() {
 inline decltype(Serial) &localConsole() { return Serial; }
 #endif
 #include "IntegrationConfig.h"
+#ifdef SUNRAIL_MESH
+#include "heltec/MeshPolicy.h"
+#endif
 struct Config : integrations::Options {
   PlantConfig plant;
+  bool opcMonitor=false;
+#ifdef SUNRAIL_MESH
+  bool meshEnabled=false;
+  int meshSlot=0;
+  char meshKey[65]={};
+  bool meshChannel(air::Channel &out)const{
+    char line[84];
+    snprintf(line,sizeof line,"MESH-US %d %s",meshSlot,meshKey);
+    return out.parse(line);
+  }
+  bool readMesh(JsonObject o,bool loading){
+    for(auto k:{"meshEnabled","meshConfirm","forgetMeshKey"})
+      if(o.containsKey(k)&&!o[k].is<bool>())return false;
+    if(o.containsKey("meshSlot")&&!o["meshSlot"].is<int>())return false;
+    int slot=o["meshSlot"]|meshSlot;
+    bool enable=o["meshEnabled"]|meshEnabled;
+    char key[65]={};
+    if(slot<0||slot>104||!text(o,"meshKey",key))return false;
+    bool forget=o["forgetMeshKey"]==true;
+    if(forget&&(enable||*key))return false;
+    if(enable&&!loading&&(!meshEnabled||slot!=meshSlot||*key)&&o["meshConfirm"]!=true)return false;
+    if(forget)meshKey[0]=0;
+    if(*key)memcpy(meshKey,key,sizeof key);
+    meshSlot=slot;meshEnabled=enable;
+    air::Channel ch;
+    return (!meshEnabled&&!*meshKey)||meshChannel(ch);
+  }
+#endif
   sunrail::StationIPv4 lan;
   char name[33] = "Solar station", ssid[33] = "", wifiKey[64] = "",
        host[81] = "", user[65] = "", secret[97] = "", topic[81] = "solar",
@@ -67,7 +98,10 @@ struct Config : integrations::Options {
   char commandKey[65] = {};
   bool outputsChanged(const Config &old) const {
     // A gateway or resolver change can redirect an enabled broker connection.
-    return haDiscovery!=old.haDiscovery || radios() || old.radios() ||
+#ifdef SUNRAIL_MESH
+    if(meshEnabled!=old.meshEnabled||meshSlot!=old.meshSlot||strcmp(meshKey,old.meshKey))return true;
+#endif
+    return opcMonitor!=old.opcMonitor || haDiscovery!=old.haDiscovery || radios() || old.radios() ||
       ((remote || plant.tls || schedule || plant.outputs() || plant.modbus) && !lan.same(old.lan)) ||
       !plant.same(old.plant) ||
       ((plant.outputs() || plant.modbus || plant.tls || plant.shed || plant.feedback) &&
@@ -90,8 +124,23 @@ struct Config : integrations::Options {
   }
   void write(JsonObject o, bool privateFields = false) const {
     writeOptions(o,privateFields);
+    if(!privateFields||opcMonitor)o["opcMonitor"]=opcMonitor;
+#ifdef SUNRAIL_MESH
+    if(!privateFields||meshEnabled||meshSlot||*meshKey){
+      o["meshEnabled"]=meshEnabled;o["meshSlot"]=meshSlot;
+      if(privateFields)o["meshKey"]=meshKey;
+      else {o["meshKeySet"]=bool(*meshKey);o["meshBuild"]="sunrail-sx1262-v1";}
+    }
+#endif
     if (!privateFields || !plant.same(PlantConfig{}))
       plant.write(o.createNestedObject("plant"));
+#if defined(SUNRAIL_WIRED) || defined(SUNRAIL_VICTRON)
+    // Preserve RC8 rollback compatibility on boards gaining Modbus in RC9.
+    if(privateFields&&plant.modbus){
+      o["mbRead"]=true;o["mbAck"]=bool(plant.ackRegister);
+      o["plant"]["modbus"]=0;o["plant"]["ackRegister"]=0;
+    }
+#endif
     if(!privateFields) o["profile"]=sunrail::Profile;
     o["name"] = name;
     o["ssid"] = ssid;
@@ -179,6 +228,17 @@ struct Config : integrations::Options {
         !field(o, "apKey", apKey, true) || !field(o, "admin", admin, true) ||
         !field(o, "secret", secret, true))
       return false;
+#ifdef SUNRAIL_MESH
+    if(!readMesh(o,loading)){
+      if(networkError)*networkError="Check Meshtastic slot, key and antenna confirmation.";
+      return false;
+    }
+#else
+    if(o.containsKey("meshEnabled")||o.containsKey("meshKey")||o.containsKey("meshSlot"))return false;
+#endif
+    if(o.containsKey("opcMonitor")&&!o["opcMonitor"].is<bool>())return false;
+    opcMonitor=o["opcMonitor"]|opcMonitor;
+    if(opcMonitor&&!*host)return false;
     if(!readOptions(o,loading,host)){
       if(networkError)*networkError="Check integration mode, broker, BLE addresses and Instant Readout key.";
       return false;
@@ -257,7 +317,7 @@ struct Config : integrations::Options {
 #ifdef SUNRAIL_WIRED
     if (vrx!=4 || vtx!=5 || brx!=6 || btx!=7 || relayPin!=47 || !relayLow ||
         plant.feedback || plant.meters ||
-        plant.rtc || plant.fram || plant.modbus || plant.ackRegister ||
+        plant.rtc || plant.fram ||
         o.containsKey("inputs") || o.containsKey("bleMac")) return false;
 #elif defined(SUNRAIL_HELTEC)
     // This board has no equipment write path and no wired BMS connector.
@@ -274,7 +334,7 @@ struct Config : integrations::Options {
 #ifdef SUNRAIL_VICTRON
     if (bms || bmsWrite || relayWrite || relayMode || schedule ||
         plant.outputs() || plant.i2c() || plant.shed || plant.feedback || plant.meters ||
-        plant.probes || plant.modbus || plant.ackRegister || plant.auxRemote) return false;
+        plant.probes || plant.ackRegister || plant.auxRemote) return false;
 #endif
 #ifdef SUNRAIL_C6
     if(o.containsKey("veDuplex")) {
@@ -436,6 +496,13 @@ struct Config : integrations::Options {
     if(doc.containsKey("soloCap")){
       if(!doc["soloCap"].is<int>())return false;
       doc["limitCap"]=doc["soloCap"].as<int>();
+    }
+#endif
+#if defined(SUNRAIL_WIRED) || defined(SUNRAIL_VICTRON)
+    if(doc["mbRead"]==true){
+      doc["plant"]["modbus"]=1;
+      doc["plant"]["ackRegister"]=int(doc["mbAck"]==true);
+      if(doc.overflowed())return false;
     }
 #endif
     if (!next.read(doc.as<JsonObject>(),nullptr,true))return false;

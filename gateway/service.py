@@ -1,5 +1,7 @@
 """Optional read-only Sunrail station. All writes stay on the device."""
 import asyncio
+import argparse
+import ipaddress
 import json
 import math
 import os
@@ -12,12 +14,50 @@ from aiohttp import web, ClientSession, ClientTimeout
 
 # Public measurement names and the only MQTT topics consumed.
 FIELDS = {
-    "victron/live": "pv_w pv_v out_a limit_a stage error temp_c battery_temp_c",
+    "victron/live": "pv_w pv_v pv_a out_v out_a out_w limit_a stage error temp_c battery_temp_c "
+                    "today_kwh yesterday_kwh peak_w yesterday_peak_w system_kwh tracker mode",
+    "jbd_ble/live": "v a soc remaining_ah capacity_ah cycles protect fets ntc1_c ntc2_c",
+    "victron_ble/live": "pv_w out_v out_a today_kwh stage error load_a",
     "bms/live": "soc v a remaining_ah capacity_ah cycles protect fets ntc1_c ntc2_c",
     "energy": "dc_load_w solar_direct_w ac_est_w",
-    "plant": "heater heater_permit charge_cold_only permit probe1_c probe2_c cold_c hot_c alarm unacked first inverter_on ac_w dc_w eff_pct "
+    "plant": "inverter_request heat_switch heat_off trip io_fault heater heater_permit charge_cold_only permit probe1_c probe2_c cold_c hot_c alarm unacked first inverter_on ac_w dc_w eff_pct "
              "to_full_h to_reserve_h capacity_pct equiv_cycles discharged_ah idle_wh saved_est_wh sag_mohm",
 }
+
+
+def tag_name(source, key):
+    return source.split("/")[0] + "_" + key if "_ble/" in source else key
+
+
+def bind_address(host, lan=False):
+    ip = ipaddress.IPv4Address(host)
+    if ip.is_loopback:
+        return str(ip)
+    if lan and any(ip in ipaddress.ip_network(block) for block in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")):
+        return str(ip)
+    raise ValueError("Select loopback or explicitly opt into a private IPv4 interface for OPC UA")
+
+
+def configure(path):
+    # Dashboard exports are data only. Never execute a shell script or import credentials.
+    config = json.loads(Path(path).read_text(encoding="utf-8"))
+    if not isinstance(config, dict) or set(config) != {"version","broker","port","base","tls","ttl","opc","monitor"}:
+        raise ValueError("Expected a Sunrail companion configuration")
+    if config["version"] != 1 or any(type(config[k]) is not bool for k in ("tls","monitor")):
+        raise ValueError("Invalid configuration version or flags")
+    if not all(type(config[k]) is int and 1 <= config[k] <= 65535 for k in ("port","ttl")):
+        raise ValueError("Invalid port or stale time")
+    if not all(isinstance(config[k],str) and 0 < len(config[k]) <= 80 and config[k].isprintable()
+               and not any(c in config[k] for c in "#+ ") for k in ("broker","base","opc")):
+        raise ValueError("Invalid broker, topic or interface")
+    if config["tls"] and not os.getenv("MQTT_CA"):
+        raise ValueError("Set MQTT_CA to your broker CA certificate before starting")
+    # An imported file alone must never expose a server on the LAN.
+    host = bind_address(config["opc"], os.getenv("OPC_LAN")=="1")
+    for name, value in {"MQTT_HOST":config["broker"],"MQTT_PORT":config["port"],
+                        "BASE_TOPIC":config["base"],"STALE_SECONDS":config["ttl"],
+                        "OPC_BIND":host,"OPC_MONITOR":int(config["monitor"])}.items():
+        os.environ.setdefault(name, str(value))
 
 
 def finite(v):
@@ -51,7 +91,7 @@ class Station:
             self.live.pop(topic, None)
             return
         values = {k: packet[k] for k in FIELDS[topic].split() if finite(packet.get(k))}
-        if topic == "bms/live":
+        if topic in ("bms/live","jbd_ble/live"):
             temps = packet.get("temps_c")
             for i in (0, 1):
                 key = f"ntc{i+1}_c"
@@ -63,7 +103,7 @@ class Station:
                 v = packet.get(key)
                 if isinstance(v, dict) and isinstance(v.get("on"), bool):
                     values[key] = v["on"]
-        self.live[topic] = (time.monotonic(), values)
+        self.live[topic] = (time.monotonic(), {tag_name(topic,k):v for k,v in values.items()})
         if topic == "energy" and packet.get("clock_ok"):
             y = packet.get("yesterday")
             if not isinstance(y, dict) or not finite(y.get("metered_s")) or y["metered_s"] < 22*3600:
@@ -82,7 +122,7 @@ class Station:
 
     def snapshot(self):
         now = time.monotonic()
-        out = {k: None for names in FIELDS.values() for k in names.split()}
+        out = {tag_name(source,k): None for source,names in FIELDS.items() for k in names.split()}
         out.update(aux1=None, aux2=None)
         for received, values in self.live.values():
             if now - received <= self.ttl:
@@ -131,11 +171,14 @@ async def weather(station):
         await asyncio.sleep(10800)
 
 
-async def opc(station, port):
+async def opc(station, port, host="127.0.0.1", lan=False, on_ready=None):
     from asyncua import Server, ua
+    host = bind_address(host,lan)
     server = Server()
     await server.init()
-    server.set_endpoint(f"opc.tcp://127.0.0.1:{port}/sunrail/")
+    server.set_endpoint(f"opc.tcp://{host}:{port}/sunrail/")
+    server.allow_remote_admin(False)
+    server.set_identity_tokens([ua.AnonymousIdentityToken])
     server.set_security_policy([ua.SecurityPolicyType.NoSecurity])
     idx = await server.register_namespace("urn:sunrail:telemetry")
     folder = await server.nodes.objects.add_object(idx, "Sunrail")
@@ -143,9 +186,13 @@ async def opc(station, port):
     for name in station.snapshot():
         nodes[name] = await folder.add_variable(ua.NodeId(name, idx), name, float("nan"))
     async with server:
+        ping = 0
         while True:
             for name, value in station.snapshot().items():
                 await nodes[name].write_value(float(value) if value is not None else float("nan"))
+            if on_ready and time.monotonic() >= ping:
+                on_ready()
+                ping = time.monotonic()+10
             await asyncio.sleep(1)
 
 
@@ -215,7 +262,14 @@ async def run():
             station.record(int(time.time()/60))
             await asyncio.sleep(60-time.time()%60)
     try:
-        await asyncio.gather(archive(), opc(station, 4840), weather(station))
+        ping = None
+        if os.getenv("OPC_MONITOR") == "1":
+            topic = os.getenv("BASE_TOPIC","solar") + "/companion/opcua"
+            def ping():
+                if client.is_connected():
+                    client.publish(topic, b"ready", qos=0, retain=False)
+        await asyncio.gather(archive(), opc(station, 4840, os.getenv("OPC_BIND","127.0.0.1"),
+                                            os.getenv("OPC_LAN")=="1", ping), weather(station))
     finally:
         client.disconnect()
         client.loop_stop()
@@ -224,4 +278,9 @@ async def run():
 
 
 if __name__ == "__main__":
+    parser=argparse.ArgumentParser(description="Sunrail read-only MQTT to OPC UA and historian")
+    parser.add_argument("--config", help="Dashboard companion JSON export")
+    args=parser.parse_args()
+    if args.config:
+        configure(args.config)
     asyncio.run(run())

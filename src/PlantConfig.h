@@ -29,9 +29,20 @@
 
 struct OutputRule {
   RULE_FIELDS(DECLARE)
-  void write(JsonObject o) const { RULE_FIELDS(SAVE) }
-  bool read(JsonObject o) { RULE_FIELDS(READ) return !second || first; }
-  bool same(const OutputRule &old) const { RULE_FIELDS(EQUAL) return true; }
+  char label[25]={};
+  void write(JsonObject o) const { RULE_FIELDS(SAVE) o["label"]=label; }
+  bool read(JsonObject o) {
+    RULE_FIELDS(READ)
+    if(o.containsKey("label")){
+      if(!o["label"].is<const char*>())return false;
+      auto v=o["label"].as<JsonString>();
+      if(v.size()>24 || strlen(v.c_str())!=v.size())return false;
+      for(const char* c=v.c_str();*c;++c)if(uint8_t(*c)<32)return false;
+      memmove(label,v.c_str(),v.size()+1);
+    }
+    return !second || first;
+  }
+  bool same(const OutputRule &old) const { RULE_FIELDS(EQUAL) return !strcmp(label,old.label); }
 };
 struct PlantConfig {
   PLANT_FIELDS(DECLARE)

@@ -750,6 +750,30 @@
           width: 85px;
         }
       }
+      .relayGrid,.serviceGrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin-top:16px}
+      .serviceGrid>div{min-width:0;overflow-wrap:anywhere}
+      .serviceGrid h3{margin:0 0 6px;font-size:16px}
+      .serviceGrid label,.serviceGrid details,.serviceGrid button{margin:12px 0}
+      .relayCard{display:flex;flex-direction:column;align-items:stretch;min-width:0;gap:6px}
+      .relayCard .detail{gap:10px;flex-wrap:wrap}
+      .relayCard .detail b{overflow-wrap:anywhere}
+      .relayCard h2{overflow-wrap:anywhere;max-width:100%}
+      .relayCard .actions{flex:1;align-items:end;margin:6px 0}
+      .editK{color:var(--blue);font-weight:650;text-align:left}
+      .kNumber{display:inline-block;font:700 13px monospace;background:var(--nav);color:#fff;border-radius:6px;padding:5px 8px;vertical-align:2px}
+      .settingIndex,.relayCard{border-top:3px solid var(--teal)}
+      .findRow,.categories{display:flex;gap:7px;flex-wrap:wrap;margin-top:12px}
+      .findRow input{flex:1;min-width:120px}
+      .categories button{padding:7px 10px;font-size:13px}
+      .categories [aria-pressed=true]{background:var(--nav);color:white;border-color:var(--nav)}
+      .inlineLink{border:0;color:var(--blue);padding:0 4px;font-weight:700}
+      [data-area]{scroll-margin-top:16px}
+      .saveDock{position:sticky;bottom:6px;z-index:3;background:var(--panel);border:1px solid var(--line);padding:12px;box-shadow:0 3px 14px #11243418;border-radius:12px}
+      #pendingChanges{margin-right:auto;color:var(--mute);font-size:13px}
+      #mbList{max-height:320px;overflow:auto}
+      #heatPreview,.rulePreview{font-weight:650;color:var(--teal);margin-top:10px}
+      #heatPreview.warn{color:#b44318}
+      @media(max-width:740px){.relayGrid,.serviceGrid{grid-template-columns:1fr}nav{display:grid;grid-template-columns:repeat(3,minmax(0,1fr))}nav button{flex-direction:row;margin:0;padding:7px 2px;gap:4px}.saveDock{padding:8px;gap:6px}.saveDock button{font-size:13px}#pendingChanges{flex-basis:100%}}
     </style>
   </head>
   <body>
@@ -801,6 +825,7 @@
         "History",
         "Diagnostics",
         "Settings",
+        "Relays",
       ];
       const icons = [
         "M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z",
@@ -808,13 +833,15 @@
         "M3 5v6h6 M3 11a9 9 0 1 1 2 7 M12 7v6l4 2",
         "M2 12h5l3-9 4 18 3-9h5",
         "M4 6h16M4 12h16M4 18h16 M9 4v4M15 10v4M7 16v4",
+        "M3 12h3m12 0h3M6 12a2 2 0 1 0 4 0a2 2 0 1 0-4 0m8 0a2 2 0 1 0 4 0a2 2 0 1 0-4 0M10 11l6-6",
       ];
       const descriptions = [
         "Solar generation, charge output and storage",
         "Pack health and individual cell readings",
         "Daily records stored by the SmartSolar controller",
         "Connection health and VE.Direct register responses",
-        "Device, serial connections and MQTT publishing",
+        "Charger, hardware, network, integrations and firmware",
+        "Output commands, interlocks and automation",
       ];
       let page = 0,
         H = { days: [], total: {} },
@@ -1513,7 +1540,7 @@
       function alarmList(mask) {
         return alarmNames.filter((_,i)=>mask & (1<<i)).join(" · ") || "None";
       }
-      const blankRule=()=>({first:0,level:0,second:0,other:0,either:0,band:1,onDelay:10,offDelay:2,minRun:10,minRest:30});
+      const blankRule=()=>({label:"",first:0,level:0,second:0,other:0,either:0,band:1,onDelay:10,offDelay:2,minRun:10,minRest:30});
       const plantDefaults=()=>({heater:0,heatCold:0,probes:0,ntcs:2,packNtc:0,heatOn:4,heatOff:9,highTrip:18,deltaTrip:10,heatMinutes:30,
         reserve:25,shed:0,shedDelay:30,feedback:0,idleW:10,loadGuard:0,loadW:20,quietSec:600,meters:0,acScale:2500,
         dcScale:3000,ratedAh:0,lowAlarm:20,spreadAlarm:80,alarmDelay:10,alarmBand:3,handSec:60,rtc:0,oled:0,
@@ -1591,7 +1618,7 @@
         "Pack ≥ V","Pack ≤ V","Metered AC ≥ W","Metered AC ≤ W"];
       function plantSettings(){
         function field(k,label,range){
-          if(C.wired && ["feedback","meters","acScale","dcScale","idleW","loadGuard","loadW","quietSec","rtc","fram","modbus","ackRegister"].includes(k))return "";
+          if(C.wired && ["feedback","meters","acScale","dcScale","idleW","loadGuard","loadW","quietSec","rtc","fram"].includes(k))return "";
           if(C.wired && range===conditions)range=conditions.slice(0,9);
           const v=k.includes(".")?C.plant[k[0]][k.slice(2)]:C.plant[k];
           const id=' data-plant="'+k+'" id="p_'+k.replace(".","_")+'"';
@@ -1605,13 +1632,15 @@
         }
         function rule(k,pin){
           const f=(n,l,r)=>field(k+"."+n,l,r);
-          return group("Aux "+(k==="a"?1:2)+" · GPIO"+pin,
+          return group((k==="a"?"K3 · Auxiliary 1":"K4 · Auxiliary 2")+" · GPIO"+pin,
             "Whole units. A disabled second comparison uses only the first. For solar diversion, require high SOC AND positive net charging watts. A lost input inhibits the entire rule.",
-            f("first","First comparison",conditions)+f("level","Threshold",[-10000,10000])+f("either","Logic",["AND","OR"])+
+            '<label>Load name<input type="text" maxlength="24" data-plant="'+k+'.label" id="p_'+k+'_label" value="'+esc(C.plant[k].label||"")+'"></label>'+
+            '<label>Rule template<select id="preset_'+k+'"><option value="">Custom · keep current</option><option value="fan">Cooling fan · external ≥ 30 °C</option><option value="solar">Surplus load · SOC + charging</option><option value="alarm">Low SOC alert · above reserve</option><option value="off">Disable output</option></select></label>'+
+            '<p class="rulePreview" id="rule_'+k+'"></p>'+f("first","First comparison",conditions)+f("level","Threshold",[-10000,10000])+f("either","Logic",["AND","OR"])+
             f("second","Second comparison",conditions)+f("other","Second threshold",[-10000,10000])+f("band","Deadband · each input’s units",[0,500])+
             f("onDelay","ON delay · s",[0,3600])+f("offDelay","OFF delay · s",[0,3600])+f("minRun","Minimum ON · s",[0,3600])+f("minRest","Minimum OFF · s",[0,3600]));
         }
-        return group(C.wired?"K2 · Battery heater · GPIO48":"Battery heater · GPIO32",
+        return group(C.wired?"K2 · Heater thermostat · GPIO48":"K2 · Heater thermostat · GPIO32",
           (C.wired?"Open the GPIO41 case switch to block heating. Closing it permits Auto only. Externally power both sensors. Probe IDs sort by ROM. Check their positions after changing sensors. ":"")+"Fit a separate thermostat, thermal fuse and suitable power driver. Use probes attached to the cells. If one NTC measures the BMS board, identify the pack NTC before selecting it. The other NTC remains telemetry only. Missing selected sensors block heat. Both groups must be valid even in OR mode. Temperatures here are always °C. Cold-charge recovery requires charge OFF, discharge ON and no other protection flags. The thermostat still controls demand.",
           field("heater","Temperature demand",["Disabled","BMS only","External only","BMS OR external","BMS AND external"])+
           field("heatCold","Allow heat during JBD charge under-temperature only (0x0020)")+
@@ -1632,7 +1661,7 @@
           field("lowAlarm","Low SOC alarm · %",[1,99])+field("alarmBand","SOC deadband · %",[1,15])+field("spreadAlarm","Cell spread · mV",[5,1000])+
           field("alarmDelay","SOC / spread delay · s",[0,600])+field("handSec","Timed Hand · s",[5,600])+
           field("rtc","DS3231 clock")+field("oled","SSD1306 display")+field("fram","32 KiB FRAM minute log")+field("tls","Verify MQTT broker with TLS")+
-          field("modbus","Modbus TCP · port 502")+field("ackRegister","Allow Modbus alarm acknowledgment")+field("auxRemote","Allow signed MQTT auxiliary commands"));
+          field("auxRemote","Allow signed MQTT auxiliary commands"));
       }
       function checkPlant(a) {
         const p=a.plant;
@@ -1702,7 +1731,7 @@
           }catch(e){toast(e.message);}
         };
         const publicConfig=()=>{
-          const {keySet,radioFeatures,radioBuild,vicKey,vicKeySet,wifiKey,secret,admin,apKey,commandKey,clearSecret,clearKey,clearWifi,...clean}=C;
+          const {keySet,radioFeatures,radioBuild,meshKey,meshKeySet,meshBuild,meshConfirm,forgetMeshKey,vicKey,vicKeySet,wifiKey,secret,admin,apKey,commandKey,clearSecret,clearKey,clearWifi,...clean}=C;
           return clean;
         };
         $("#backup").onclick=()=>{
@@ -1747,6 +1776,7 @@
             $("form").elements.relayMode.onchange();
             $("form").elements.veDuplex?.onchange();
             $("form").elements.offMinute.oninput();
+            $("form").changed?.();
             $("#review").closest("details").open=true;
             $("#review").textContent="Review before saving · "+edits.map(a=>a[1]).join(", ");
           }catch{toast("Unsupported or invalid settings backup.");}
@@ -1859,48 +1889,49 @@
           btn.onclick = () => issue("inverter."+op,btn.textContent);
           $("#relayActions").append(btn);
         }
-        async function issue(op,label) {
-          if (!allow || sending || flashing || saving) return;
-          if (!confirm((demo?"SIMULATION":d.name)+" · "+label+"? This may start or stop connected loads.")) return;
-          sending = true;
-          chargerUI();
-          try {
-            if (demo) {
-              if (/^(plant|aux1|aux2|heater)\./.test(op)) {
-                if(op==="plant.reset")simTrip=false;
-                if(op==="plant.ack")simUnacked=0;
-                if(op.startsWith("heater."))simHeatOff=op.endsWith("off");
-                if(op.startsWith("aux"))simModes[+op[3]-1]=["auto","off","hand"].indexOf(op.split(".")[1]);
-              } else if (op.startsWith("victron.limit.")) {
-                demoLimit=Number(op.split(".")[2]);
-                simulatedResult="Simulated · maximum current verified.";
-              } else if (op.startsWith("bms.")) {
-                const bit = op.startsWith("bms.charge") ? 1 : 2;
-                demoFets = ({"bms.charge_only":1,"bms.supply_only":2,"bms.both_on":3})[op]
-                  ?? (op.endsWith("_on") ? demoFets | bit : demoFets & ~bit);
-              } else {
-                demoBlocked=demoPending=false;
-                demoRelay = op !== "inverter.off";
-                outputMessage = "Simulated · "+label;
-                if (op==="inverter.pulse") pulseTimer = setTimeout(()=>{
-                  demoRelay=false;
-                  outputMessage="Simulated pulse complete.";
-                  data=fixture(count());
-                  update();
-                },r.pulse_ms);
-              }
-              data=fixture(count());
+      }
+      async function issue(op,label) {
+        const {d,control:c={}}=data,r=d.relay||{};
+        if(!localControls(d,c)||offline||sending||flashing||saving||c.busy||!relaySupported())return;
+        if (!confirm((demo?"SIMULATION":d.name)+" · "+label+"? This may start or stop connected loads.")) return;
+        sending = true;
+        if(page===5)relayRefresh();else chargerUI();
+        try {
+          if (demo) {
+            if (/^(plant|aux1|aux2|heater)\./.test(op)) {
+              if(op==="plant.reset")simTrip=false;
+              if(op==="plant.ack")simUnacked=0;
+              if(op.startsWith("heater."))simHeatOff=op.endsWith("off");
+              if(op.startsWith("aux"))simModes[+op[3]-1]=["auto","off","hand"].indexOf(op.split(".")[1]);
+            } else if (op.startsWith("victron.limit.")) {
+              demoLimit=Number(op.split(".")[2]);
+              simulatedResult="Simulated · maximum current verified.";
+            } else if (op.startsWith("bms.")) {
+              const bit = op.startsWith("bms.charge") ? 1 : 2;
+              demoFets = ({"bms.charge_only":1,"bms.supply_only":2,"bms.both_on":3})[op]
+                ?? (op.endsWith("_on") ? demoFets | bit : demoFets & ~bit);
             } else {
-              toast(await api("output",{op,challenge:c.challenge}));
+              demoBlocked=demoPending=false;
+              demoRelay = op !== "inverter.off";
+              outputMessage = "Simulated · "+label;
+              if (op==="inverter.pulse") pulseTimer = setTimeout(()=>{
+                demoRelay=false;
+                outputMessage="Simulated pulse complete.";
+                data=fixture(count());
+                update();
+              },r.pulse_ms);
             }
-          } catch (err) {
-            toast("Verify locally before retrying. "+err.message);
-          } finally {
-            if (!demo) delete c.challenge;
-            sending=false;
-            update();
-            if (!demo) tick();
+            data=fixture(count());
+          } else {
+            toast(await api("output",{op,challenge:c.challenge}));
           }
+        } catch (err) {
+          toast("Verify locally before retrying. "+err.message);
+        } finally {
+          if (!demo) delete c.challenge;
+          sending=false;
+          update();
+          if (!demo) tick();
         }
       }
       // The MPPT editor is outside the gateway configuration form. Typing,
@@ -2679,6 +2710,240 @@
           list.append(b);
         }
       }
+      let jumpTo="", configDirty=false;
+      const relaySupported=()=>!chargerOnly(C.profile)&&(!C.heltec||C.wired);
+      const heaterSources=["Disabled","BMS","External","BMS OR external","BMS AND external"];
+      function relayPage(){
+        C.plant??=plantDefaults();
+        if(!relaySupported()){
+          view.innerHTML='<section class="box" id="noRelays"><div class="row"><h2>Relay outputs unavailable</h2>'+tag(esc(C.profile||"Monitor"),true)+'</div>'+
+            '<p class="mt">This firmware does not drive K1–K4. The Heltec V3 and ESP32-WROOM Full builds have an inverter contact, a battery thermostat and two rule-controlled outputs. Heat and auxiliary outputs require the wired BMS interlocks. BLE readings are for monitoring.</p>'+
+            '<p class="mt">Use the correct image for your hardware. Changing radios does not add output drivers.</p>'+
+            '<div class="actions"><button onclick="go(4,\'charger\')">Charger controls</button><button onclick="go(4,\'links\')">Integrations</button></div></section>';
+          return;
+        }
+        const p=C.plant, pins=C.wired?[47,48,39,42]:[C.relayPin,32,33,23];
+        view.innerHTML='<div class="box" id="relaySummary"></div><div class="relayGrid">'+
+          ["Inverter request","Battery thermostat",p.a.label||"Auxiliary 1",p.b.label||"Auxiliary 2"].map((title,i)=>
+            '<section class="box relayCard"><div class="row"><h2><span class="kNumber">K'+(i+1)+'</span> '+esc(title)+'</h2><span id="kState'+i+'"></span></div>'+
+            '<p>GPIO'+pins[i]+' · Active '+(C.wired||(!i&&C.relayLow)?"low":"high")+'</p>'+
+            '<div class="mt" id="kInfo'+i+'"></div><div class="actions" id="kCmd'+i+'"></div>'+
+            '<button class="editK" type="button" data-k="'+i+'">'+["Contact & schedule","Set thermostat","Edit rule","Edit rule"][i]+' →</button></section>').join("")+
+          '</div><p class="mt">Outputs show software commands. Confirm actual load state independently. Off and timed Hand commands are temporary. Disable the function in Settings for a persistent change.</p>';
+        for(const el of view.querySelectorAll("[data-k]"))el.onclick=()=>go(4,"k"+el.dataset.k);
+        relayRefresh();
+      }
+      function relayRefresh(){
+        if(!$("#relaySummary"))return;
+        const {d,b,plant:x={},control:c={}}=data, p=C.plant,r=d.relay||{};
+        const live=!offline&&!!data.plant, allow=live&&localControls(d,c)&&!c.busy&&!saving&&!sending&&!flashing;
+        const reason=!live?"Offline · last commands unknown":d.pending?"Waiting for boot confirmation":
+          c.busy||sending?"Operation in progress":!allow?"Waiting for local authorization":x.io_fault?"I/O fault":
+          !C.bms?"Wired BMS disabled":!b.ok?"Waiting for BMS":b.series!==4?"Check pack configuration":
+          b.protect?"BMS protection "+hex(b.protect):!(b.fets&2)?"Discharge disabled":
+          b.soc<=p.reserve?"Battery at reserve":"Ready";
+        const control=(id,text,op,available=true)=>{
+          const el=document.createElement("button");
+          el.type="button";el.dataset.op=op;el.textContent=text;el.disabled=!allow||!available;
+          el.onclick=()=>issue(op,text);
+          $(id).append(el);
+        };
+        const focused=document.activeElement?.dataset?.op;
+        $("#relaySummary").innerHTML='<div class="row"><h2>'+esc(d.name||C.name||"Station")+'</h2>'+tag(demo?"Simulation":esc(reason),!demo&&reason!=="Ready")+'</div>'+
+          '<p class="mt">'+(live?'Reserve '+p.reserve+'% · Heater supply '+(x.heater_permit?"permitted":"inhibited")+
+          ' · Auxiliary supply '+(x.permit?"permitted":"inhibited")+' · Alarms '+esc(alarmList(x.alarm)):"Reconnect to check equipment.")+'</p>'+
+          '<div class="actions" id="alarmCmd"></div>';
+        if(x.unacked)control("#alarmCmd","Acknowledge alarms","plant.ack");
+        const current=[r.contact,x.heater,x.aux1?.on,x.aux2?.on];
+        const enabled=[C.relayMode,p.heater,p.a.first,p.b.first];
+        for(let i=0;i<4;++i){
+          const state=!live?"Unknown":!enabled[i]?"Disabled":(i===0&&!r.ready)||x.io_fault?"Unavailable":
+            current[i]==null?"Unknown":current[i]?"ON":"OFF";
+          $("#kState"+i).innerHTML=tag(state,["Unknown","Unavailable"].includes(state));
+          $("#kCmd"+i).replaceChildren();
+        }
+        $("#kInfo0").innerHTML=line("Contact",["Disabled","Maintained","Pulse · "+C.pulseMs+" ms"][C.relayMode]||"—")+
+          line("Quiet hours",C.schedule?hhmm(C.offMinute)+" – "+hhmm(C.onMinute):"Disabled")+
+          (C.schedule?line("Restart",esc(r.schedule_state?.replaceAll("_"," ")||"Unknown")):"")+
+          '<p>A pulse may toggle in either direction. Inverter power is unconfirmed.</p>';
+        if(C.relayMode===1){
+          control("#kCmd0","Energize K1","inverter.on",r.ready&&!r.contact&&!x.io_fault);
+          control("#kCmd0",r.restart_pending?"Cancel restart":"Release K1","inverter.off",r.ready&&(r.contact||r.restart_pending));
+        }else if(C.relayMode===2)control("#kCmd0","Pulse K1 · "+C.pulseMs+" ms","inverter.pulse",r.ready&&!r.contact&&!x.io_fault);
+        const heatText={disabled:"Disabled",switch_open:"Permissive switch open",sensor:"Check selected probes",trip:"Thermostat tripped",interlock:"Supply inhibited",off:"Off by operator",warm:"High temperature",satisfied:"At temperature",waiting:"Start delay",heating:"Calling for heat"};
+        $("#kInfo1").innerHTML=line("Source",heaterSources[p.heater])+
+          line("Start / stop",p.heatOn+" / "+p.heatOff+" °C")+line("High trip / maximum run",p.highTrip+" °C / "+p.heatMinutes+" min")+
+          line("Coldest / hottest",fmt(x.cold_c)+" / "+fmt(x.hot_c)+" °C")+
+          line("Switch · GPIO"+(C.wired?41:13),!live||!p.heater?"—":x.heat_switch?"Closed":"Open")+
+          line("Mode",!live||!p.heater?"—":x.heat_off?"Off":"Auto")+
+          '<p>'+esc(live?heatText[x.heat_state]||"Waiting for status":"Waiting for connection")+'</p>';
+        if(p.heater){
+          control("#kCmd1","Heater off","heater.off",!x.heat_off);
+          control("#kCmd1","Heater auto","heater.auto",!!x.heat_off);
+          if(x.trip)control("#kCmd1","Reset trip","plant.reset",!x.heater);
+        }
+        for(const [i,rule] of [p.a,p.b].entries()){
+          const j=i+2,aux=x["aux"+(i+1)]||{},suffix="aux"+(i+1)+".";
+          $("#kInfo"+j).innerHTML=line("Rule",esc(describeRule(rule)))+
+            line("Mode",rule.first&&live?["Auto","Off","Timed Hand · "+(aux.hand_s||0)+" s"][aux.mode]||"—":"—")+
+            line("Condition",!rule.first||!live?"—":aux.demand?"Met":"Not met")+
+            line("ON / OFF delays",rule.onDelay+" / "+rule.offDelay+" s")+line("Minimum run / rest",rule.minRun+" / "+rule.minRest+" s");
+          if(rule.first)for(const [m,name] of ["auto","off","hand"].entries())
+            control("#kCmd"+j,["Auto","Off","Hand · "+p.handSec+" s"][m],suffix+name,aux.mode!==m&&(m!==2||x.permit));
+        }
+        if(focused)view.querySelector('[data-op="'+focused+'"]')?.focus({preventScroll:true});
+      }
+      function describeRule(r){
+        if(!r.first)return "Disabled";
+        const test=(k,v)=>conditions[k].replace(/ (°C|W|V|%)$/, " "+v+" $1");
+        return test(r.first,r.level)+(r.second?(r.either?" OR ":" AND ")+test(r.second,r.other):"");
+      }
+      function services(field){
+        const mod=(k,title)=>'<label class="flex"><input type="checkbox" id="p_'+k+'" data-plant="'+k+'" '+(C.plant[k]?"checked":"")+'>'+title+'</label>';
+        return '<section class="box mt" id="industrial"><h2>Industrial communications</h2>'+
+          '<div class="serviceGrid"><div><h3>Modbus TCP</h3><p id="mbStatus"></p>'+
+          mod("modbus","Enable TCP port 502 · unit 1")+
+          (chargerOnly(C.profile)?"":mod("ackRegister","Allow alarm acknowledgment · FC06, word 100"))+
+          '<p>Unauthenticated. Use an isolated LAN. FC03 / FC04 read the same zero-based words. No output writes.</p>'+
+          '<details><summary>Register map</summary><div id="mbList"></div></details></div>'+
+          '<div><h3>OPC UA companion</h3><p id="opcStatus"></p>'+
+          field("Monitor OPC UA heartbeat over MQTT","opcMonitor",0,"checkbox")+
+          '<p>Run the companion on a separate host with the same broker and topic. Read-only tags appear under Objects → Sunrail. Loopback is the default.</p>'+
+          '<label>Companion IPv4<input id="opcAddress" value="127.0.0.1" inputmode="decimal"></label><p id="endpoint"></p>'+
+          '<button type="button" id="makeBridge">Export companion config</button><p class="mt">Export uses the broker settings in this form and omits credentials. LAN operation requires an isolated network and explicit host opt-in.</p></div></div>'+
+          '<details class="mt"><summary>REST, MQTT, historian &amp; WebSocket</summary><p id="apiPaths"></p></details></section>'+
+          (!C.meshBuild?"":'<section id="meshPanel" class="box mt"><h2>Meshtastic · Heltec V3</h2><p id="meshLive"></p>'+
+          '<p>Outbound text on private channel Sunrail · US 915 MHz LongFast · 10 dBm · two hops. No inbound commands or routing. Set the same frequency slot and private 32-byte key on your receiving node.</p>'+
+          '<div class="inputs">'+field("Enable solar and battery reports","meshEnabled",0,"checkbox")+
+          field("Frequency slot · 1–104 (0 unset)","meshSlot",104,"number",0)+field("Channel key · hex or Base64"+(C.meshKeySet?" · saved":""),"meshKey",64,"password")+
+          field("Forget channel key","forgetMeshKey",0,"checkbox")+field("I verified the US high-band board, regional settings and connected antenna","meshConfirm",0,"checkbox")+
+          '</div><p>Report every 15 minutes, or after a fault change with a two-minute minimum. Local transmissions do not confirm delivery. Enter keys only on a trusted network.</p></section>');
+      }
+      function serviceStatus(){
+        if(!$("#industrial"))return;
+        const d=data.d;
+        $("#mbStatus").textContent=offline?"Offline":d.modbus?(d.mb_peer?"Client connected":"Listening")+" · "+(d.mb_requests||0)+" requests · "+(d.mb_rejected||0)+" rejected":C.plant.modbus?"Waiting for normal LAN":"Disabled";
+        $("#opcStatus").textContent=offline?"Offline":!C.opcMonitor?"Monitoring disabled":!d.mqtt?"Waiting for MQTT":d.opc_heartbeat?"Bridge heartbeat received":"No recent bridge heartbeat";
+        if($("#meshLive"))$("#meshLive").textContent=offline?"Offline":(d.mesh||"Off")+" · "+(d.mesh_sent||0)+" sent · "+(d.mesh_skipped||0)+" skipped · "+(d.mesh_refused||0)+" failed"+(d.mesh_age_s==null?"":" · Last sent "+d.mesh_age_s+" s ago");
+      }
+      function bindServices(f){
+        const map=["Version","SOC %","Pack V ×100","Net A ×100","PV W","Coldest °C ×10","Hottest °C ×10","Probe 1 °C ×10","Probe 2 °C ×10","AC W","DC W","Alarms","Unacknowledged","Heater","Aux 1","Aux 2","Inverter request","Run feedback","To reserve h ×10","To full h ×10","Cell spread mV","First alarm"];
+        const solar=["Charger fresh","PV V ×100","PV W","PV A ×10","Output V ×100","Output A ×10","Stage","Error","Charger °C ×10","Today kWh ×100","Peak W","Yesterday kWh ×100","Yesterday peak W","Battery °C ×10","Mode","BMS fresh"];
+        $("#mbList").innerHTML='<p>Signed measurements · 0x8000 unavailable. Read blocks separately.</p>'+
+          map.map((v,i)=>!chargerOnly(C.profile)||i===0||i===4?line(i,v):"").join("")+
+          solar.map((v,i)=>line(32+i,v)).join("");
+        const host=$("#opcAddress"),e=f.elements;
+        const show=()=>$("#endpoint").textContent="opc.tcp://"+host.value+":4840/sunrail/";
+        show();host.oninput=show;
+        $("#apiPaths").textContent="Authenticated HTTP GET /api/live · /api/registers · /api/history · /api/config. MQTT base "+(C.topic||"solar")+
+          " with /victron/live, /bms/live, /plant and /energy where supported. Companion WebSocket ws://127.0.0.1:8765/ws and minute history at /history.";
+        $("#makeBridge").onclick=()=>{
+          const octets=host.value.split(".").map(Number), [a,b]=octets;
+          if(!/^\d{1,3}(\.\d{1,3}){3}$/.test(host.value)||octets.join(".")!==host.value||octets.some(v=>v>255)||
+             !(a===127||a===10||a===172&&b>=16&&b<=31||a===192&&b===168))return toast("Enter the private IPv4 address of the companion or 127.0.0.1.");
+          if(!e.host.value.trim()||!e.topic.value||/[+# ]/.test(e.topic.value)||!e.port.checkValidity()||!e.period.checkValidity())return toast("Configure the MQTT broker, port, topic and interval first.");
+          const config={version:1,broker:e.host.value,port:+e.port.value,base:e.topic.value,tls:$("#p_tls").checked,ttl:Math.max(20,3*+e.period.value+10),opc:host.value,monitor:e.opcMonitor.checked};
+          const link=document.createElement("a");link.download="sunrail-gateway.json";
+          link.href=URL.createObjectURL(new Blob([JSON.stringify(config,null,2)],{type:"application/json"}));link.click();setTimeout(()=>URL.revokeObjectURL(link.href),3000);
+        };
+        $("#p_modbus").addEventListener("change",()=>{if(!$("#p_modbus").checked&&$("#p_ackRegister"))$("#p_ackRegister").checked=false;});
+        serviceStatus();
+      }
+      function organize(f){
+        configDirty=false;
+        const isFull=relaySupported();
+        const blocks=[...view.querySelectorAll(":scope > .box, :scope > #outputControl, :scope > form > .box")].filter(el=>!el.hidden);
+        const groups={all:"All settings",charger:"Victron",network:"Network & access",serial:"Hardware & time",links:"Integrations",radios:"Wireless",outputs:"Relays & thermostat",safety:"Permissions & alarms",system:"Updates & backup"};
+        const keys={k0:'[name=relayMode]',k1:'#p_heater',k2:'#p_a_first',k3:'#p_b_first'};
+        const type=box=>{
+          const has=q=>box.matches(q)||box.querySelector(q);
+          if(has("#chargerControl,#veEditor,#setLimit"))return "charger";
+          if(has("[name=ssid],[name=ipMode]"))return "network";
+          if(has("[name=vrx],[name=ntp]"))return "serial";
+          if(has("#radioSettings,#meshPanel"))return "radios";
+          if(has("[name=host],#industrial")||!isFull&&has("#p_tls"))return "links";
+          if(has("#fw,#backup"))return "system";
+          if(has("[name=remote],#p_lowAlarm"))return "safety";
+          if(has("#outputControl,#plantStatus,[data-plant],[name=relayMode],[name=schedule]"))return "outputs";
+          return "serial";
+        };
+        for(const box of blocks)box.dataset.area=type(box);
+        const top=document.createElement("section");
+        top.className="box settingIndex";
+        top.innerHTML='<div class="row"><h2>Find a setting</h2><span id="resultCount"></span></div>'+
+          '<div class="findRow"><input id="findOption" type="search" placeholder="Search by name, function or GPIO" aria-label="Search settings"><button type="button" id="resetFind">Clear</button></div>'+
+          '<div class="categories">'+Object.entries(groups).filter(([key])=>key==="all"||blocks.some(b=>b.dataset.area===key)).map(([key,label])=>
+            '<button type="button" data-area-key="'+key+'">'+label+'</button>').join("")+'</div>'+
+          (isFull?'<p class="mt">Use <button class="inlineLink" type="button" onclick="go(5)">Relays →</button> for live commands. Changes to gateway settings take effect after saving and restarting.</p>':'<p class="mt">Victron-only profile · No relay outputs. Charger changes use the separate Victron editor.</p>');
+        view.prepend(top);
+        const search=$("#findOption");
+        let selected="all";
+        function apply(key,term=""){
+          selected=key;
+          const words=term.trim().toLowerCase().split(/\s+/);
+          let count=0;
+          for(const box of blocks){
+            const aliases=box.querySelector("#p_heater")?"heater thermostat k2 temperatures heat":box.id==="fw"?"ota firmware update":
+              box.id==="industrial"?"opc ua modbus tcp ip rest websocket node-red":"";
+            const title=(groups[box.dataset.area]+" "+box.textContent+" "+aliases).toLowerCase();
+            box.hidden=!(key==="all"||box.dataset.area===key)||!words.every(word=>title.includes(word));
+            if(!box.hidden){count++;if(term&&box.tagName==="DETAILS")box.open=true;}
+          }
+          for(const button of top.querySelectorAll("[data-area-key]"))button.setAttribute("aria-pressed",button.dataset.areaKey===key);
+          $("#resultCount").textContent=count?count+" sections":"No matches";
+        }
+        for(const button of top.querySelectorAll("[data-area-key]"))button.onclick=()=>{search.value="";apply(button.dataset.areaKey);};
+        search.oninput=()=>apply("all",search.value);
+        $("#resetFind").onclick=()=>{search.value="";apply("all");search.focus();};
+        f.addEventListener("invalid",e=>{
+          const b=e.target.closest("[data-area]");
+          if(!b)return;
+          search.value="";apply(b.dataset.area);
+          if(b.tagName==="DETAILS")b.open=true;
+        },true);
+        const dock=f.querySelector('[type="submit"]').parentElement;
+        dock.classList.add("saveDock");
+        dock.insertAdjacentHTML("afterbegin",'<span id="pendingChanges" role="status"></span>');
+        const inputs=[...f.querySelectorAll("input,select")].filter(el=>(el.name||el.dataset.plant)&&el.name!=="meshConfirm");
+        const read=el=>el.type==="checkbox"?el.checked:el.value;
+        const base=inputs.map(read);
+        const dirty=()=>{
+          const changed=inputs.filter((e,i)=>read(e)!==base[i]);
+          configDirty=!!changed.length;
+          $("#pendingChanges").textContent=configDirty?changed.length+" unsaved change"+(changed.length===1?"":"s"):"Gateway settings";
+        };
+        f.addEventListener("input",dirty);f.addEventListener("change",dirty);
+        f.changed=dirty;dirty();
+        const target=jumpTo;jumpTo="";
+        if(keys[target]&&isFull){
+          apply("outputs");
+          const el=$(keys[target]).closest(".box");
+          if(el.tagName==="DETAILS")el.open=true;
+          requestAnimationFrame(()=>el.scrollIntoView({block:"start"}));
+        }else apply(groups[target]?target:"all");
+        if(!isFull)return;
+        const thermostat=()=>{
+          const on=+$("#p_heatOn").value,off=+$("#p_heatOff").value,trip=+$("#p_highTrip").value;
+          const valid=on<off&&off<trip;
+          const out=$("#heatPreview");
+          out.textContent=!valid?"Start must be below stop, and stop below high trip.":$("#p_heater").value==="0"?"Disabled · No automatic heating":
+            "Heat at ≤ "+on+" °C · Stop at ≥ "+off+" °C · High limit "+trip+" °C · "+$("#p_heatMinutes").value+" min maximum";
+          out.classList.toggle("warn",!valid);
+        };
+        $("#p_heater").closest("details").querySelector("summary").insertAdjacentHTML("afterend",'<p id="heatPreview" class="notice" role="status"></p>');
+        f.addEventListener("input",thermostat);thermostat();
+        for(const key of ["a","b"]){
+          const el=n=>$("#p_"+key+"_"+n);
+          const preview=()=>{$("#rule_"+key).textContent=describeRule({first:+el("first").value,level:el("level").value,second:+el("second").value,other:el("other").value,either:+el("either").value});};
+          $("#preset_"+key).onchange=e=>{
+            const row={fan:["Cooling fan",5,30,0,0,2],solar:["Surplus load",1,95,3,100,2],alarm:["Low SOC alert",2,35,0,0,3],off:["",0,0,0,0,1]}[e.target.value];
+            if(!row)return;
+            for(const [index,name] of ["label","first","level","second","other","band"].entries())el(name).value=row[index];
+            el("either").value=0;e.target.value="";preview();dirty();
+          };
+          f.addEventListener("input",preview);preview();
+        }
+      }
       function settings() {
         C.plant ??= plantDefaults();
         function field(label, key, max = 64, type = "text", min = 1) {
@@ -2788,7 +3053,7 @@
           field("JBD TX", "btx", 0, "pin") +
           field("Enable BMS polling", "bms", 0, "checkbox") +
           '</div></div>' + energyFields +
-          '<div class="box mt"><h2>Inverter relay</h2><p class="mt">Only use a documented dry-contact input with an isolated driver. Output starts released. Save to apply wiring changes.</p><div class="inputs">' +
+          '<div class="box mt"><h2>K1 · Inverter relay</h2><p class="mt">Only use a documented dry-contact input with an isolated driver. Output starts released. Save to apply wiring changes.</p><div class="inputs">' +
           '<label>Contact mode<select name="relayMode"><option value="0">Disabled</option><option value="1">Maintained · hold</option><option value="2">Momentary · pulse</option></select></label>' +
           field("Relay GPIO", "relayPin", 0, "pin") +
           field("Pulse width · ms", "pulseMs", 5000, "number",100) +
@@ -2808,7 +3073,7 @@
           field("Allow MQTT inverter relay", "relayWrite",0,"checkbox") +
           field("Signing key · 32–64 printable ASCII, no spaces", "commandKey",64,"password") +
           field("Clear signing key","clearKey",0,"checkbox") +
-          '</div></div>' + radioSettings(field) + plantSettings() + '<div class="actions"><button class="primary" type="submit">' +
+          '</div></div>' + services(field) + radioSettings(field) + plantSettings() + '<div class="actions"><button class="primary" type="submit">' +
           (demo ? "Apply to demo" : "Save and restart") +
           '</button><button type="button" id="cancel">Discard changes</button></div></form>'+'<div id="fw" class="box mt"></div>';
         let f = $("form");
@@ -2840,11 +3105,11 @@
             f.elements[k].closest("label").hidden=true;
           for(const k of ["relayMode","schedule"]) f.elements[k].closest(".box").hidden=true;
           for(const el of f.querySelectorAll("[data-plant]")){
-            if(el.dataset.plant==="tls")continue;
+            if(["tls","modbus"].includes(el.dataset.plant))continue;
             el.closest("label").hidden=true;
           }
           for(const box of f.querySelectorAll(".box"))
-            if(box.querySelector("[data-plant]") && !box.querySelector('[data-plant="tls"]')) box.hidden=true;
+            if(box.querySelector("[data-plant]") && !box.querySelector('[data-plant="tls"],[data-plant="modbus"]')) box.hidden=true;
           $("#plantStatus").closest(".box").hidden=true;
           $("#journal")?.remove();
         }
@@ -2902,7 +3167,8 @@
           }
           toast("Temperature display updated for this browser.");
         };
-        $("#cancel").onclick = settings;
+        $("#cancel").onclick = ()=>{if(!configDirty||confirm("Discard unsaved gateway settings?"))settings();};
+        bindServices(f);
         function sample() {
           $("#sample").textContent = f.elements.topic.value + (chargerOnly(C.profile)?"/victron/live":"/energy");
         }
@@ -2942,6 +3208,19 @@
             if(a.vicBle&&!a.vicKey&&(!C.vicKeySet||a.forgetVicKey||a.vicAddr.toLowerCase()!==C.vicAddr.toLowerCase()))return toast("Enter the Instant Readout key for this address.");
           }
           if(C.wired)a.relayLow=true;
+          a.opcMonitor=f.elements.opcMonitor.checked;
+          if(a.opcMonitor&&!a.host)return toast("Set the MQTT broker before enabling companion monitoring.");
+          if(C.meshBuild){
+            a.meshSlot=+a.meshSlot;
+            for(const k of ["meshEnabled","forgetMeshKey","meshConfirm"])a[k]=f.elements[k].checked;
+            if(a.meshKey&&/^[A-Za-z0-9+/]{43}=$/.test(a.meshKey)){
+              a.meshKey=Array.from(atob(a.meshKey),c=>c.charCodeAt(0).toString(16).padStart(2,"0")).join("");
+            }
+            if(a.forgetMeshKey&&(a.meshEnabled||a.meshKey))return toast("Disable reporting and leave the key blank before choosing Forget.");
+            if(a.meshKey&&(!/^[0-9a-f]{64}$/i.test(a.meshKey)||new Set(a.meshKey.toLowerCase().match(/../g)).size<2))return toast("Use a unique 32-byte private Meshtastic key in hex or Base64.");
+            if(a.meshEnabled&&(!a.meshSlot||(!a.meshKey&&!C.meshKeySet)))return toast("Choose a frequency slot and enter the private channel key.");
+            if(a.meshEnabled&&(!C.meshEnabled||a.meshSlot!==C.meshSlot||a.meshKey)&&!a.meshConfirm)return toast("Verify the radio, antenna and region before enabling Meshtastic.");
+          }
           a.offMinute=minutes("offMinute");
           a.onMinute=minutes("onMinute");
           if (a.offMinute===a.onMinute) return toast("Choose different off and restart times.");
@@ -2952,7 +3231,7 @@
           a.plant=plantDefaults();
           for(const el of f.querySelectorAll("[data-plant]")){
             const [group,key]=el.dataset.plant.split(".");
-            const v=el.type==="checkbox"?+el.checked:+el.value;
+            const v=el.type==="checkbox"?+el.checked:key==="label"?el.value.trim():+el.value;
             if(key)a.plant[group][key]=v;else a.plant[group]=v;
           }
           const problem=checkPlant(a);
@@ -3004,7 +3283,7 @@
           submit.disabled = true;
           try {
             let result = await api("config", a);
-            toast(result);
+            toast(result);configDirty=false;
             if (demo) {
               saving = false;
               settings();
@@ -3019,6 +3298,7 @@
             toast(err.message);
           }
         };
+        organize(f);
       }
       let scene = "day",
         load = 65;
@@ -3385,7 +3665,8 @@
         }
         if (page === 2 && offline) view.innerHTML = '<div class="box">Reconnect to read the controller history.</div>';
         if (page === 4 && offline && !$("form")) view.innerHTML = '<div class="box">Reconnect to load settings.</div>';
-        if (page === 4) {chargerUI();radioStatus();}
+        if (page === 4) {chargerUI();radioStatus();serviceStatus();}
+        if(page===5)relayRefresh();
         if (page === 3) troubleshooting(v, b, d);
       }
       async function tick() {
@@ -3396,7 +3677,7 @@
           const wasOffline = offline;
           data = await api("live");
           offline = false;
-          if (wasOffline && (page === 2 || page === 3 || (page === 4 && !$("form")))) extra();
+          if (wasOffline && (page===5 || page === 2 || page === 3 || (page === 4 && !$("form")))) extra();
           if (initial && data.d.ap) go(4);
           initial = false;
           if (
@@ -3435,6 +3716,10 @@
             R = rows;
             if (page === n) regTable();
           }
+          if(n===5){
+            const config=await api("config");
+            if(page===5&&!offline){C=config;relayPage();}
+          }
           if (n === 4 && !$("form")) {
             C = await api("config");
             if (page === n && !$("form")) settings();
@@ -3451,11 +3736,14 @@
           toast("Could not load " + pages[n] + ". Check the connection.");
         }
       }
-      function go(n) {
+      function go(n,target="") {
+        if(page===4&&configDirty&&!saving&&!confirm("Leave Settings and discard unsaved gateway edits?"))return;
+        configDirty=false;jumpTo=target;
         page = n;
         filter = "";
         $("#tip").textContent = "";
         view.innerHTML = "";
+        if(n===5)view.innerHTML='<p>Waiting for live relay configuration…</p>';
         $("#title").textContent = pages[n];
         $("#description").textContent = descriptions[n];
         $("nav").innerHTML = pages
@@ -3472,7 +3760,7 @@
               "</button>",
           )
           .join("");
-        $("#export").hidden = page === 4;
+        $("#export").hidden = page === 4||page===5;
         $("#export").textContent = page === 2 ? "↓ CSV" : "↓ JSON";
         window.scrollTo(0, 0);
         update();
