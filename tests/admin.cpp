@@ -75,6 +75,7 @@ uint32_t live(bool local,bool challenge) {
 String output(const String &op,uint32_t token){
   return "{\"op\":\""+op+"\",\"challenge\":"+std::to_string(token)+"}";
 }
+#ifndef SUNRAIL_EDITOR_FIXTURE
 int main(){
   registerRoutes();
   strcpy(cfg.admin,"fixtureAdmin");strcpy(cfg.apKey,"fixtureSetup");
@@ -172,3 +173,4 @@ int main(){
   assert(http.request(HTTP_POST,"restart")==200 && rebootAt && !commandClient());
   std::cout<<sunrail::Profile<<" HTTP handlers passed: login, subnet, headers, recovery, permissions, admin, challenge and link loss.\n";
 }
+#endif

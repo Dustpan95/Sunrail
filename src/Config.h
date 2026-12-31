@@ -106,7 +106,13 @@ struct Config {
     o["offMinute"] = offMinute;
     o["onMinute"] = onMinute;
     o["restartSoc"] = restartSoc;
+#ifdef SUNRAIL_VICTRON
+    // Older solo builds require limitCap == 0 in their NVS record.
+    if(privateFields){o["soloCap"]=limitCap;o["limitCap"]=0;}
+    else o["limitCap"]=limitCap;
+#else
     o["limitCap"] = limitCap;
+#endif
 #ifdef SUNRAIL_C6
     o["veDuplex"]=veDuplex;
 #endif
@@ -224,7 +230,10 @@ struct Config {
     limitCap = o["limitCap"] | limitCap;
     if (offMinute<0 || offMinute>=1440 || onMinute<0 || onMinute>=1440 ||
         offMinute==onMinute || restartSoc<1 || restartSoc>100 ||
-        limitCap<0 || limitCap>30 || (limitCap && !bms) ||
+        limitCap<0 || limitCap>30 ||
+#ifndef SUNRAIL_VICTRON
+        (limitCap && !bms) ||
+#endif
         (schedule && (relayMode!=1 || !bms || !*ssid))) return false;
     if (relayMode<0 || relayMode>2 || pulseMs<100 || pulseMs>5000 ||
         (remote && (!*host || strlen(commandKey)<32)) ||
@@ -256,7 +265,7 @@ struct Config {
         plant.modbus || plant.rtc || plant.fram || plant.shed) return false;
 #else
 #ifdef SUNRAIL_VICTRON
-    if (bms || bmsWrite || relayWrite || relayMode || schedule || limitCap ||
+    if (bms || bmsWrite || relayWrite || relayMode || schedule ||
         plant.outputs() || plant.i2c() || plant.shed || plant.feedback || plant.meters ||
         plant.probes || plant.modbus || plant.ackRegister || plant.auxRemote) return false;
 #endif
@@ -414,6 +423,12 @@ struct Config {
       doc["vrx"]=18; doc["vtx"]=19;
       doc["veDuplex"]=false;
       if (doc.overflowed()) return false;
+    }
+#endif
+#ifdef SUNRAIL_VICTRON
+    if(doc.containsKey("soloCap")){
+      if(!doc["soloCap"].is<int>())return false;
+      doc["limitCap"]=doc["soloCap"].as<int>();
     }
 #endif
     if (!next.read(doc.as<JsonObject>()))return false;

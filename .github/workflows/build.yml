@@ -3,6 +3,22 @@ on: [push, pull_request, workflow_dispatch]
 permissions:
   contents: read
 jobs:
+  victron-editor:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: bblanchon/ArduinoJson
+          ref: v6.21.5
+          path: .pio/ArduinoJson
+      - name: Exercise the LAN editor and simulated UART before firmware packaging
+        run: |
+          python3 tests/web_fixture.py > "$RUNNER_TEMP/web-fixture.inc"
+          for flags in "-DSUNRAIL_C6 -DSUNRAIL_VICTRON" "-DSUNRAIL_FULL"; do
+            c++ -std=c++14 -Wall -Wextra $flags -I"$RUNNER_TEMP" -Itests/stubs -Iinclude -Isrc -I.pio/ArduinoJson/src tests/ve_settings.cpp -lcrypto -o "$RUNNER_TEMP/ve-test"
+            "$RUNNER_TEMP/ve-test"
+          done
   platformio:
     env:
       PLATFORMIO_SETTING_ENABLE_TELEMETRY: 'false'

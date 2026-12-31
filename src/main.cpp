@@ -608,8 +608,51 @@ void setupWeb() {
     else if (r==Outcome::Output) http.send(200,"text/plain","Relay commanded. Inverter state unknown.");
     else http.send(409,"text/plain","Check output settings, battery status and cooldown.");
   });
+  http.on("/api/victron",HTTP_GET,[]{
+    if(!auth())return;
+    if(!commandClient()){http.send(403,"text/plain","Use the local LAN or recovery AP.");return;}
+    DynamicJsonDocument d(8192);
+    bus.editor.report(d.to<JsonObject>(),uptimeMs());
+    respond(d);
+  });
+  http.on("/api/victron",HTTP_POST,[]{
+    if(!auth(true))return;
+    if(!commandClient()){http.send(403,"text/plain","Local administration is unavailable.");return;}
+#ifdef SUNRAIL_C6
+    if(bus.receiveOnly){http.send(409,"text/plain","Select RX & TX for charger settings.");return;}
+#endif
+    if(bus.writing()||!bus.veOK()||bus.product!=0xA056||bus.firmware!=0x4174){
+      http.send(409,"text/plain","Wait for live SmartSolar 100/30 A056 firmware 1.74 and an idle bus.");return;
+    }
+    const String body=http.arg("plain");
+    DynamicJsonDocument d(4096);
+    if(http.header("Content-Type")!="application/json"||body.length()>1536||
+       deserializeJson(d,body.c_str(),body.length())||!d.is<JsonObject>()){
+      http.send(400,"text/plain","Send a JSON object.");return;
+    }
+    auto &e=bus.editor;
+    auto now=uptimeMs();
+    if(d.size()==1 && d["read"].is<bool>() && d["read"]==true){
+      e.read(now,esp_random(),cfg.limitCap);
+    }else{
+      if(!gate.current()||!d["challenge"].is<uint32_t>()||d["challenge"]!=gate.challenge||
+         !bus.editBatteryOK(cfg.bms)||(bus.control.started&&now-bus.control.started<5000)){
+        http.send(409,"text/plain","Check the command challenge, cooldown and battery interlocks.");return;
+      }
+      gate.challenge=0;
+      if(const char *why=e.save(d.as<JsonObjectConst>(),now,cfg.bms,bus.control.lastLimitWrite)){
+        http.send(409,"text/plain",why);return;
+      }
+      bus.control.started=now;
+      relay.recordCommand("victron.settings",false);
+    }
+    writingOn=commandRoute();
+    char value[16];snprintf(value,sizeof value,"%lu",(unsigned long)e.snapshot);
+    http.send(202,"text/plain",value);
+  });
   http.on("/api/charger", HTTP_POST, [] {
     if (!auth(true)) return;
+    if(bus.editor.busy()){http.send(409,"text/plain","Victron settings operation in progress.");return;}
     const String body = http.arg("plain");
     const int result = http.header("Content-Type") != "application/json" ? 400 :
         gate.submit(bus, commandClient() && !bus.fet.busy(), cfg.bms,
@@ -774,6 +817,7 @@ void setupWeb() {
 #ifdef SUNRAIL_C6
     if(bus.receiveOnly){http.send(409,"text/plain","History requests require RX & TX.");return;}
 #endif
+    if(bus.writing()){http.send(409,"text/plain","Wait for command completion.");return;}
     bus.refresh(true);
     bus.identifyBms = cfg.bms;
     http.send(200, "text/plain",
@@ -999,8 +1043,10 @@ void loop() {
   air::publish(bus);
 #endif
   bool chargerBusy=bus.control.busy(),fetBusy=bus.fet.busy();
+  bool editing=bus.editor.busy();
   bus.tick(cfg.bms, remote.pending ? (mqttWindow() && remote.session==sessions.load()) : webWriteActive());
   if (!bus.writing()) writingOn=WebRoute::Closed;
+  if(editing&&!bus.editor.busy()&&bus.editor.saving)relay.log(bus.editor.status,bus.editor.success);
   if(chargerBusy && !bus.control.busy())relay.log(bus.control.status,bus.control.verified);
   if(fetBusy && !bus.fet.busy())relay.log(bus.fet.status,bus.fet.verified);
   network();

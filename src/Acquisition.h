@@ -17,6 +17,7 @@ inline decltype(Serial2) &victronPort() { return Serial2; }
 #endif
 #include "Energy.h"
 #include "ChargerControl.h"
+#include "VeSettings.h"
 #include "BmsControl.h"
 using namespace wire;
 // A disconnected sensor may stay offline for more than one millis() cycle.
@@ -46,9 +47,19 @@ struct Acquisition {
   Link ve, jbd;
   Energy energy;
   ChargerControl control;
+  sunrail::VeSettings editor;
+  unsigned editSlot=0;
+  bool editBatteryOK(bool bms) const {
+#ifdef SUNRAIL_VICTRON
+    return !bms;
+#else
+    return bms && chargeAllowed(true) && pack.series==4 && pack.fets<=3 &&
+           pack.v>=8 && pack.v<=14.6 && fresh(3) && fabs(pack.v-samples[3].value)<1;
+#endif
+  }
   BmsControl fet;
   bool identifyBms = false;
-  bool writing() const { return control.busy() || fet.busy(); }
+  bool writing() const { return control.busy() || fet.busy() || editor.busy(); }
   bool chargeAllowed(bool bms) const {
     return !bms || (bmsOK() && !pack.protect && (pack.fets & 1));
   }
@@ -111,6 +122,7 @@ struct Acquisition {
   sunrail::VePolling policy() const { return {product,firmware,haveCaps,caps}; }
   uint16_t wireId(int j) const { return policy().physical(regs[j].id); }
   void resetDiscovery() {
+    editor.cancel();
     haveCaps=false; caps=0; unsupported=0; unsupportedHistory=0;
     todayRequested=0;
   }
@@ -310,18 +322,35 @@ struct Acquisition {
 #endif
 #ifdef SUNRAIL_C6
     if(receiveOnly) {
+      editor.cancel();
       control.valid(uptimeMs(),false);
       listenText();
       return; // no requests, identification, history polling or writes
     }
 #endif
     control.valid(uptimeMs(), armed);
+    const auto time=uptimeMs();
+    if(editor.busy()){
+      const bool expired=editor.inFlight && time-editor.sentAt>=400;
+      if(!editor.valid(time,armed && veOK() && (!editor.saving||editBatteryOK(bmsEnabled))) && expired) {
+        ++ve.timeouts;decoder.active=false;
+      }
+    }
     while (victronPort().available()) {
       int r = decoder.feed(victronPort().read());
       if (r < 0)
         ve.bad++;
       if (r != 1) continue;
-      if (control.inFlight) {
+      if(editor.inFlight) {
+        auto *b=decoder.bytes;
+        if(!editor.accepts(b,decoder.n))continue;
+        ve.good();
+        if(decoder.n>=5 && (b[0]==7||b[0]==8) && b[3]){
+          ++rejected;lastReject=le(b+1);lastRejectFlag=b[3];
+          for(int j=0;j<NR;j++)if(regs[j].id==lastReject)++rejectCount[j];
+        }
+        editor.reply(b,decoder.n);
+      } else if (control.inFlight) {
         uint16_t id = control.id();
         int mode = control.reply(decoder.bytes, decoder.n);
         if (mode >= 0) settingSample(id,mode);
@@ -350,9 +379,29 @@ struct Acquisition {
       ve.timeouts++;
       decoder.active = false;
     }
-    if (!waiting && now - sent >= 70) {
+    if (!waiting && !editor.inFlight && now - sent >= 70) {
       sent = now;
 #if !defined(SUNRAIL_HELTEC) || defined(SUNRAIL_WIRED)
+      if (editor.busy()) {
+        // Preserve telemetry freshness even during a multi-field preflight.
+        if(++editSlot%4==0) {
+          static const int core[]={0,1,3,4,5,6,9};
+          waiting=regs[core[(editSlot/4)%7]].id;
+          char buf[12];get(buf,waiting);victronPort().print(buf);
+        } else {
+          auto req=editor.request(uptimeMs(),armed && veOK(),editBatteryOK(bmsEnabled));
+          if(req){
+            if(editor.phase==sunrail::VeSettings::Send){
+              if(editor.target==sunrail::VeSettings::Limit)control.lastLimitWrite=uptimeMs();
+              for(int j=FAST;j<NR;j++)if(regs[j].id==editor.requestId ||
+                   editor.target==sunrail::VeSettings::Profile || editor.target==sunrail::VeSettings::ConfigV)
+                samples[j].flag=-1;
+            }
+            victronPort().print(req);
+          }
+        }
+        return;
+      }
       if (control.busy()) {
         char buf[12];
         auto request = control.request(uptimeMs(), armed && veOK(),
