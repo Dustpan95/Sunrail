@@ -162,14 +162,35 @@ int main(){
     if(i==2)f.badAck=0xEDF0;
     if(i==3)f.reject=0xEDF0;
     assert(f.save(R"("limit_a":16)")==202 && f.writes.size()==1);
-    assert(!bus.editor.success && bus.editor.uncertain && !bus.editor.done);
+    assert(!bus.editor.success && bus.editor.uncertain==(i!=3) && !bus.editor.done);
     assert(f.scan()==202);f.finish();assert(f.writes.size()==1);
   }
   {
     Solar f;f.load();f.reject=0xEDF6;
     assert(f.save(R"("limit_a":15,"float_v":13.4,"tail_a":2)")==202);
+    assert(bus.samples[27].flag==0 && bus.samples[27].value==15.0);
     assert(f.writes.size()==2 && bus.editor.done==E::fieldBit(E::Limit) && bus.editor.failedFlag==4);
     assert(http.request(HTTP_GET,"victron")==200 && http.response.find("\"verified\":{\"limit_a\":15}")!=string::npos);
+  }
+  {
+    Solar f;f.reg[0x0140]=2;f.load();
+    for(const char *bad:{R"("adaptive":0)",R"("equalize_pct":10)",R"("lighting":1)",R"("load_mode":1)"})
+      assert(f.save(bad)==409);
+    assert(f.writes.empty());
+  }
+  {
+    Solar f;cfg.limitCap=0;f.load();assert(f.save(R"("limit_a":10)")==409 && f.writes.empty());
+  }
+  {
+    Solar f;f.load();assert(f.save(R"("tail_a":1.7,"absorb_h":4.25,"rebulk_v":0.2,"absorb_v":14.1)")==202);
+    assert(bus.editor.success && f.reg[0xEDE7]==17 && f.reg[0xEDFB]==425 && f.reg[0xED2E]==20 && f.reg[0xEDF7]==1410);
+  }
+  {
+    Solar f;f.load();assert(f.save(R"("clock_min":875)")==202 && bus.editor.success && f.reg[0x2031]==875);
+  }
+  {
+    Solar f;f.load();assert(f.save(R"("night_v":11.6,"day_v":12.3,"sunset_min":14,"sunrise_min":11,"midnight_min":-10,"dim_s":3,"load_mode":7,"aes_min":25)")==202);
+    assert(bus.editor.success && f.reg[0xEDAB]==0x37 && f.reg[0xEDA7]==uint16_t(-10) && f.reg[0xED90]==25);
   }
   {
     Solar f;f.skip=0xEDA0;f.load();assert(!bus.editor.has(E::Event0));
@@ -195,6 +216,15 @@ int main(){
     assert(!bus.writing()&&f.writes.empty());
   }
 #ifdef SUNRAIL_VICTRON
+  {
+    Solar f;f.reg[0x0200]=4;f.reg[0x0201]=0;f.reg[0xEDD5]=2610;f.load();
+    assert(f.save(R"("configured_v":24)")==202 && bus.editor.success && f.reg[0xEDEA]==24);
+  }
+  {
+    Solar f;f.reg[0x0200]=4;f.reg[0x0201]=0;f.reg[0xEDF1]=8;f.load();
+    assert(f.save(R"("float_v":13.4)")==409 && f.writes.empty());
+    assert(f.save(R"("profile":255)")==202 && bus.editor.success && f.reg[0xEDF1]==255);
+  }
   {
     Solar f;f.load();assert(f.save(R"("manual":1)","flooded")==202&&bus.editor.success&&f.reg[0x0201]==7);
     f.load();assert(f.save(R"("manual":2)","flooded")==202&&bus.editor.success);

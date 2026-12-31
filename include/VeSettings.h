@@ -92,7 +92,7 @@ struct VeSettings {
     ready=false;
   }
   bool valid(uint64_t now,bool armed) {
-    if(busy() && (!armed || now-startAt>=45000 || (inFlight && now-sentAt>=400))) cancel();
+    if(busy() && (!armed || now-startAt>=45000 || ((inFlight || phase==Send) && now-sentAt>=400))) cancel();
     return busy();
   }
   void read(uint64_t now,uint32_t token,int capA) {
@@ -145,7 +145,7 @@ struct VeSettings {
        (v[Profile]!=255 && v[Profile]>8))return "Unexpected charger rating, limit or preset.";
     const unsigned sys=changed(ConfigV)&&proposed[ConfigV]?proposed[ConfigV]:v[System];
     if((sys!=12&&sys!=24) || sys<(v[Range]&255) || sys>(v[Range]>>8) ||
-       (sys==12?(v[Battery]<800||v[Battery]>1740):(v[Battery]<1600||v[Battery]>3480)))
+       (sys==12?(v[Battery]<800||v[Battery]>1740):(v[Battery]<=1740||v[Battery]>3480)))
       return "Check terminal voltage, battery bank and rated system voltages.";
     if(changed(ConfigV)||changed(Profile)){
       if(v[Mode]!=4 || v[Stage]!=0)return "Disable charging first. Verify the new curve before re-enabling.";
@@ -176,7 +176,7 @@ struct VeSettings {
       if(lithium && (p[Absorb]>1460*mult || p[Comp] || (has(Days)&&p[Days])))
         return "Lithium requires no equalization, zero voltage compensation and at most 14.6 V per 12 V bank.";
     }
-    if((selected&group(EqV,EqHours)) || (changed(Days)&&p[Days]) || changed(Manual)){
+    if((selected&group(EqV,EqHours)) || ((selected&group(Absorb,Days))&&has(Days)&&p[Days]) || changed(Manual)){
       if(!flooded||lithium||v[Profile]==8)return "Equalization requires a compatible flooded battery.";
       if(!has(EqV)||!has(MaxV)||p[EqV]<p[Absorb]||p[EqV]>v[MaxV]||p[EqV]>1740*mult ||
          (has(EqPct)&&(!p[EqPct]||p[EqPct]>100)) || (has(EqHours)&&(!p[EqHours]||p[EqHours]>1298)) ||
@@ -262,10 +262,12 @@ struct VeSettings {
     guard=0; phase=Guard;
   }
   // Re-check safety, serial and the old value at each individual SET boundary.
+  enum { SerialGuard=-1, OldValueGuard=-2, Checked=-3 };
   int guardKey() const {
-    static const int keys[]={Mask,Network,Managed,Mode,System,Profile,Battery,Amps,Off,Fault,Stage,-1};
-    if(guard<int(sizeof keys/sizeof *keys))return keys[guard];
-    return target==Manual?Stage:target;
+    static const int keys[]={Mask,Network,Managed,Mode,System,Profile,Battery,Amps,Off,Fault,Stage,
+                             SerialGuard,OldValueGuard,Checked};
+    if(keys[guard]==OldValueGuard)return target==Manual?int(Stage):target;
+    return keys[guard];
   }
   void advance() {
     if(phase==Scan){
@@ -277,7 +279,7 @@ struct VeSettings {
     }
     if(phase==Guard){
       if(guardKey()==Managed&&!has(Managed))++guard;
-      if(guard==13){
+      if(guardKey()==Checked){
         if(const char *why=check(actual)){stop(why);return;}
         if(target==Clock&&actual[Clock]==proposed[Clock]){done|=fieldBit(Clock);next();return;}
         phase=Send;
@@ -290,7 +292,7 @@ struct VeSettings {
     sentAt=now;inFlight=true;requestId=0;
     if(phase==Identity)return ":451\n";
     if(phase==Application)return ":154\n";
-    if(phase==SerialNo || (phase==Guard&&guardKey()==-1))index=-1;
+    if(phase==SerialNo || (phase==Guard&&guardKey()==SerialGuard))index=-1;
     else if(phase==Guard)index=guardKey();
     else if(phase==Send)index=target;
     else if(phase==Confirm)index=target==Manual?Stage:target;
@@ -337,6 +339,7 @@ struct VeSettings {
         flags[index]=b[3];++index;advance();return;
       }
       failedFlag=b[3];
+      if(phase==Send)uncertain=false; // explicit charger refusal, not an ACK timeout
       stop("Charger rejected a register. Inspect the flag and read again.");return;
     }
     if(index==-1){
@@ -400,7 +403,7 @@ struct VeSettings {
       if(done&fieldBit(k)){
         if(k==Manual)verified["stage"]=actual[Stage];else put(verified,k,actual[k]);
         if(k==Load)verified["lighting"]=int((actual[Load]>>7)&1);
-      }else if(changed(k))pending.add(def(k).key);
+      }else if(saving&&changed(k))pending.add(def(k).key);
     }
     if(has(Load)&&cap(9))values["lighting"]=int((old[Load]>>7)&1);
   }

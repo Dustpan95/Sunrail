@@ -19,6 +19,11 @@ jobs:
             c++ -std=c++14 -Wall -Wextra $flags -I"$RUNNER_TEMP" -Itests/stubs -Iinclude -Isrc -I.pio/ArduinoJson/src tests/ve_settings.cpp -lcrypto -o "$RUNNER_TEMP/ve-test"
             "$RUNNER_TEMP/ve-test"
           done
+      - name: Check LAN forms before firmware builds finish
+        run: |
+          python3 -m pip install playwright
+          python3 -m playwright install chromium --only-shell
+          python3 tests/profiles_ui.py --editor-smoke
   platformio:
     env:
       PLATFORMIO_SETTING_ENABLE_TELEMETRY: 'false'

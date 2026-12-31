@@ -80,7 +80,8 @@ with sync_playwright() as pw:
             assert page.inner_text("#sample")=="solar/victron/live"
         assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
         assert name in page.inner_text("#fw")
-        for other in PROFILES:
+        # The fast editor smoke job runs before release packages exist.
+        for other in (() if "--editor-smoke" in sys.argv else PROFILES):
             if other==name: continue
             page.set_input_files("#image",f".pio/build/{other}/Sunrail-{other}.sru")
             page.click("#install")
@@ -151,7 +152,7 @@ with sync_playwright() as pw:
         page.wait_for_timeout(300)
         assert not errors and len(saves)==2 and saves[1]["ipMode"]=="dhcp",(posts,errors,page.inner_text("#toast"))
         assert not set(list(lan)[1:]).intersection(saves[1])
-        print("Passed static IPv4, DHCP restore, controls and foreign OTA rejections",name)
+        print("Passed static IPv4, DHCP restore and controls",name)
         station=True
         stored.update(veDuplex=True,bmsWrite=full,relayMode=1 if full else 0)
         page.reload()

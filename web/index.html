@@ -2132,6 +2132,9 @@
           if(v.network||v.managed)warnings.push("Externally managed charger. Local edits locked.");
           if(!chargerOnly(C.profile)&&(!C.bms||!data.control?.battery_ok||data.b?.series!==4))
             warnings.push("Full profiles require a live four-cell BMS with charging permitted.");
+          if(has(draft,"cold_limit_a")&&draft.cold_limit_a<0&&draft.cold_limit_a!==-1)
+            warnings.push("Use −1 to follow maximum current, 0 to stop, or a positive current.");
+          if(has(draft,"comp_mv_k")&&bank==="lfp"&&draft.comp_mv_k!==0)warnings.push("Use zero compensation for LFP.");
           find("#veChanges").textContent=labels.join("\n")||"No changes";
           find("#veWhy").textContent=warnings.join(" ")||"Only these changes will be written. Partial saves are possible.";
           find("#veSave").disabled=!changed.length||!!warnings.length||waiting;
@@ -2140,6 +2143,7 @@
           if(waiting)return;
           const savingNow=!!payload.changes;
           waiting=true;read.disabled=true;
+          if(savingNow)notice.scrollIntoView({block:"center"});
           if(find("#veSave"))find("#veSave").disabled=true;
           say(savingNow?"Rechecking the charger before writing…":"Reading settings from the charger…");
           let accepted=false;

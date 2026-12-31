@@ -349,6 +349,14 @@ struct Acquisition {
           ++rejected;lastReject=le(b+1);lastRejectFlag=b[3];
           for(int j=0;j<NR;j++)if(regs[j].id==lastReject)++rejectCount[j];
         }
+        if(b[0]==7 && decoder.n>=5 && !b[3]) {
+          // Also refresh the live view from a real GET, never a SET echo.
+          for(int j=0;j<NR;j++)if(regs[j].id==editor.requestId){
+            auto &s=samples[j];s.at=ve.last;
+            s.flag=decodeReg(regs[j],b+4,decoder.n-5,s.value)?0:-2;
+            break;
+          }
+        }
         editor.reply(b,decoder.n);
       } else if (control.inFlight) {
         uint16_t id = control.id();
@@ -377,6 +385,7 @@ struct Acquisition {
           samples[j].flag = -3;
       waiting = 0;
       ve.timeouts++;
+      editor.cancel();
       decoder.active = false;
     }
     if (!waiting && !editor.inFlight && now - sent >= 70) {
