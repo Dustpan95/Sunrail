@@ -5,6 +5,20 @@ on:
 permissions:
   contents: read
 jobs:
+  adapters:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: |
+          npm install --no-save --ignore-scripts zigbee-herdsman-converters@26.148.0
+          node tests/converter.mjs
+      - run: |
+          pip install playwright
+          python -m playwright install --with-deps chromium
+          python tests/wireless_ui.py
   compile:
     runs-on: ubuntu-latest
     strategy:

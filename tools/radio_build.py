@@ -20,6 +20,7 @@ def build(profile, radio):
     if radio == "zigbee" and profile != C6:
         raise ValueError("Only C6 has IEEE 802.15.4")
     ini = (root / "platformio.ini").read_text()
+    ini = ini.replace("lib_ignore = Zigbee, Matter", "lib_ignore = "+("Matter" if radio=="zigbee" else "Zigbee"))
     ini = ini.replace("    h2zero/NimBLE-Arduino@2.6.1\n", "")
     ini = ini.replace("-DSUNRAIL_BLE", flags[radio])
     ini = "\n".join("platform = "+PLATFORM if l.startswith("platform = ") else l for l in ini.splitlines())+"\n"

@@ -13,6 +13,10 @@ run() {
   c++ -O2 "$@" -std=c++14 -Wall -Wextra ${TEST_CXXFLAGS:-} -Itests/stubs -Iinclude -Isrc -I.pio/libdeps/esp32-wroom-full/ArduinoJson/src "tests/$test.cpp" -o "$out/$label" -lcrypto
   "$out/$label"
 }
+run integrations integrations -DSUNRAIL_C6 -DSUNRAIL_VICTRON -DSUNRAIL_BLE
+run meshoptions integrations -DSUNRAIL_C6 -DSUNRAIL_VICTRON -DSUNRAIL_ZB -DSUNRAIL_MATTER
+run wiredoptions integrations -DSUNRAIL_FULL
+run s3options integrations -DSUNRAIL_HELTEC -DSUNRAIL_WIRED -DSUNRAIL_BLE
 run c6grant grant -DSUNRAIL_VICTRON -DSUNRAIL_C6
 python3 tests/web_fixture.py > "$out/web-fixture.inc"
 run c6admin admin -I"$out" -DSUNRAIL_VICTRON -DSUNRAIL_C6
