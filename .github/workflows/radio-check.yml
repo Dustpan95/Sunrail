@@ -13,7 +13,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: pip install platformio==6.1.19
+      - run: pip install platformio==6.2.0
       - run: |
           sed -i "s|^platform = https.*|platform = https://github.com/pioarduino/platform-espressif32/releases/download/61.04.00/platform-espressif32.zip|" platformio.ini
           case ${{ matrix.mode }} in
@@ -27,7 +27,7 @@ jobs:
           void check(){ BLEDevice::init("");BLEDevice::getScan()->start(1);BLEDevice::createClient(); }' ;;
           esac > src/Probe.h
           sed -i '/^void setup() {/i #include "Probe.h"' src/main.cpp
-          sed -i '/^void setup() {/a\\  check();' src/main.cpp
+          sed -i '/^void setup() {/a\  check();' src/main.cpp
           pio run -e esp32-c6-victron
       - if: always() && matrix.mode == 'zigbee'
         uses: actions/upload-artifact@v4
