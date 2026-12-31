@@ -1,6 +1,6 @@
 # Sunrail
 
-**0.8.0-rc4** · One PlatformIO project for four solar gateway configurations. Each build embeds the dashboard, Wi-Fi setup, configurable NTP, MQTT, diagnostics and an OTA receiver. The C6 firmware has been compiled and its dashboard tested with simulated inputs. Physical commissioning remains open.
+**0.8.0-rc5** · One PlatformIO project for four solar gateway configurations. Each build embeds the dashboard, Wi-Fi setup, configurable NTP, MQTT, diagnostics and an OTA receiver. The C6 firmware has been compiled and its dashboard tested with simulated inputs. Physical commissioning remains open.
 
 [Windows and ESP32 backup](WINDOWS.md) · [Pin maps](#hardware) · [Validation](VERIFICATION.md) · [Simulated dashboard on main](https://dustpan95.github.io/Sunrail/)
 
@@ -49,7 +49,7 @@ Use **esp32-c6-victron** even though the C6 module also bears the WROOM name. Th
 2. After backup and with field wiring disconnected, choose **Upload** under the same environment. The DevKitC-1 has a USB-to-UART bridge and a native USB port. Use just one at a time. For a specific Windows port, replace COM5 in `pio run -e esp32-c6-victron -t upload --upload-port COM5`. Never force a chip mismatch.
 3. Open **Monitor** at 115200 baud. The firmware uses native USB when connected, otherwise UART0 on GPIO16/17. If you missed the initial credentials, send `RESET-LOGIN` with a newline to rotate them. See [first boot](#first-boot-and-updates).
 4. Power down before wiring the isolated VE.Direct link. Use two distinct pins from GPIO18–23 if remapping in Settings. Keep GPIO12/13 for native USB and GPIO9 for BOOT. Under **Settings → Serial connections → Victron mode**, choose **RX only** for passive broadcasts or **RX & TX** for HEX requests, then save and restart. RX only leaves TX undriven and disables charger commands. The first upgrade from rc3 resets the C6 UART pins to 18/19 and keeps network settings. Confirm charger identity and fresh data before enabling any writes.
-5. For a subsequent OTA update use **Sunrail-esp32-c6-victron.sru**. Hold **BOOT** for three seconds after startup to enter maintenance. See [update instructions](docs/Updates.md).
+5. For a subsequent OTA update use **Sunrail-esp32-c6-victron.sru**. From rc5 onward, sign in at the normal device IP from the same subnet and open **Settings → Firmware & updates**. On rc3 or rc4, use the maintenance AP to install rc5. See [update instructions](docs/Updates.md).
 
 ## Hardware
 
@@ -77,7 +77,7 @@ Under **Settings → Wi-Fi addressing**, select **Static IPv4**. Enter the LAN I
 
 - Open the USB serial monitor at **115200 baud**. Capture both generated credentials privately. Join the displayed `sunrail-…` setup network and navigate to **http://192.168.4.1/**. Sign in as **admin** with the separate web password. Save your network and broker settings in the dashboard.
 - To regain maintenance access after startup, hold **BOOT** for three seconds, then release. The maintenance window lasts ten minutes. Expect a break in normal MQTT connectivity.
-- After the first installation of this release line, select **Settings → Firmware & updates** on the maintenance AP. Use **.pio/build/&lt;profile&gt;/Sunrail-&lt;profile&gt;.sru** for the running profile. Each of the four profiles has a separate ID. A profile change or migration from older generic builds requires a planned USB installation. See [settings and recovery](docs/Updates.md).
+- After the first installation of this release line, select **Settings → Firmware & updates** on the maintenance AP or, on C6 rc5 and later, the local dashboard. Use **.pio/build/&lt;profile&gt;/Sunrail-&lt;profile&gt;.sru** for the running profile. Each of the four profiles has a separate ID. A profile change or migration from older generic builds requires a planned USB installation. See [settings and recovery](docs/Updates.md).
 - The distribution ZIP includes **firmware/** with matching snapshots and SHA-256 checksums. First-install images at address zero overwrite settings. Never use a merged image for a routine update. The Git branch contains the sources and build tools. Rebuild to include your edits.
 
 ## Development

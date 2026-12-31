@@ -17,6 +17,10 @@
 #include "Telemetry.h"
 #include "Dashboard.h"
 #include "Firmware.h"
+#ifdef SUNRAIL_C6
+#include "LanGrant.h"
+#include <esp_random.h>
+#endif
 #include "Provisioning.h"
 #include <Arduino.h>
 #include <ArduinoJson.h>
@@ -95,12 +99,19 @@ bool rtcSeeded() {
   return hardware.rtcSeed;
 #endif
 }
+bool lanUpdateMode() {
+#ifdef SUNRAIL_C6
+  return stationReady && !maintenance && !ap && WiFi.isConnected();
+#else
+  return false;
+#endif
+}
 bool canUpload() {
 #if defined(SUNRAIL_HELTEC) && !defined(SUNRAIL_WIRED)
   return false;
 #endif
   if (relay.active.load() || relay.heat || relay.aux[0].on || relay.aux[1].on) return false;
-  return !bus.writing() && ap && sunrail::openWindow(maintenance, millis(), openedAt) &&
+  return !bus.writing() && (lanUpdateMode() || (ap && sunrail::openWindow(maintenance, millis(), openedAt))) &&
          !ota.pending && !rebootAt;
 }
 bool setupClient() { return ap && http.client().localIP() == WiFi.softAPIP(); }
@@ -227,6 +238,9 @@ void diag(JsonObject o) {
   o["ap"] = ap;
   o["maintenance"] = maintenance;
   o["ota_open"] = canUpload();
+#ifdef SUNRAIL_C6
+  o["ota_lan"] = lanUpdateMode();
+#endif
   o["pending"] = ota.pending;
   o["version"] = sunrail::Version;
   o["profile"] = sunrail::Profile;
@@ -348,6 +362,50 @@ void respond(JsonDocument &d) {
   serializeJson(d, data);
   http.send(200, "application/json", data);
 }
+#ifdef SUNRAIL_C6
+sunrail::LanGrant grant;
+bool lanUpload=false;
+bool localOrigin(){
+  if(!lanUpdateMode()) return false;
+  IPAddress addr=WiFi.localIP();
+  if(http.client().localIP()!=addr ||
+     !sunrail::LanGrant::neighbor(uint32_t(addr),uint32_t(http.client().remoteIP()),
+                                  uint32_t(WiFi.subnetMask()))) return false;
+  String host=http.hostHeader();
+  host.toLowerCase();
+  if(host.endsWith(":80"))host.remove(host.length()-3);
+  if(host!=addr.toString() && host!=node+".local" && host!=node) return false;
+  return http.header("Origin")==String("http://")+host;
+}
+void prepareUpload(){
+  if(!auth(true))return;
+  if(!canUpload() || !localOrigin() || ota.receiving || ota.ready) {
+    http.send(403,"text/plain","Use the device IP on the same subnet after boot confirmation.");
+    return;
+  }
+  StaticJsonDocument<384> req;
+  if(http.header("Content-Type")!="application/json" || http.arg("plain").length()>200 ||
+     deserializeJson(req,http.arg("plain")) || !req["bytes"].is<uint32_t>() ||
+     !req["digest"].is<const char*>()){
+    http.send(400,"text/plain","Invalid update request.");return;
+  }
+  uint32_t n=req["bytes"];
+  uint8_t nonce[16];
+  esp_fill_random(nonce,sizeof nonce);
+  if(n<65536+sunrail::HeaderSize || n>sunrail::SlotSize+sunrail::HeaderSize ||
+     !grant.issue(uint32_t(http.client().remoteIP()),n,req["digest"].as<const char*>(),nonce,uptimeMs())){
+    http.send(400,"text/plain","Invalid package size or digest.");return;
+  }
+  http.send(200,"text/plain",grant.key);
+}
+#endif
+bool uploadRoute(){
+#ifdef SUNRAIL_C6
+  if(lanUpload) return lanUpdateMode() && localOrigin() &&
+      uint32_t(http.client().remoteIP())==grant.peer;
+#endif
+  return maintenance && setupClient();
+}
 // Use the raw reader with a bounded read wait. WebServer's multipart reader
 // can block on a stalled client without returning control to loop().
 void uploadPart(HTTPRaw &part) {
@@ -356,11 +414,24 @@ void uploadPart(HTTPRaw &part) {
     return;
   }
   if (part.status == RAW_START) {
-    if (!canUpload() || !setupClient() || http.header("X-Sunrail") != "1" ||
+#ifdef SUNRAIL_C6
+    lanUpload=false;
+#endif
+    if (!canUpload() || http.header("X-Sunrail") != "1" ||
         !http.authenticate("admin", cfg.admin)) {
-      ota.abort("Maintenance AP and login required.");
+      ota.abort("Update locked or login missing.");
       return;
     }
+#ifdef SUNRAIL_C6
+    if(lanUpdateMode()){
+      if(!localOrigin() || !grant.take(uint32_t(http.client().remoteIP()),http.clientContentLength(),
+                                       http.header("X-Sunrail-OTA").c_str(),uptimeMs())){
+        ota.abort("Start a new update from the local dashboard.");return;
+      }
+      lanUpload=true;
+    }
+#endif
+    if(!uploadRoute()){ota.abort("Wrong update interface.");return;}
     releaseAccessories();
     ota.begin(http.clientContentLength());
   } else if (part.status == RAW_ABORTED)
@@ -369,6 +440,10 @@ void uploadPart(HTTPRaw &part) {
     ota.abort("Window closed.");
   else if (part.status == RAW_WRITE) {
     ota.write(part.buf, part.currentSize);
+#ifdef SUNRAIL_C6
+    if(lanUpload && ota.active && memcmp(grant.digest,ota.image.digest,32))
+      ota.abort("Package differs from selected image.");
+#endif
     bus.tick(cfg.bms);
   } else if (part.status == RAW_END)
     ota.finish();
@@ -378,9 +453,9 @@ void endUpload() {
     ota.abort("Login required.");
     return;
   }
-  if (!canUpload() || !setupClient()) {
+  if (!canUpload() || !uploadRoute()) {
     ota.abort("Update locked.");
-    http.send(403, "text/plain", "Use the maintenance access point.");
+    http.send(403, "text/plain", "Update locked. Reopen Firmware & updates and try again.");
     return;
   }
   if (!ota.commit()) {
@@ -445,8 +520,11 @@ void scan() {
   respond(d);
 }
 void setupWeb() {
-  const char *fields[] = {"X-Sunrail", "Content-Type"};
-  http.collectHeaders(fields, 2);
+  const char *fields[] = {"X-Sunrail", "Content-Type", "Origin", "X-Sunrail-OTA"};
+  http.collectHeaders(fields, sizeof(fields)/sizeof(fields[0]));
+#ifdef SUNRAIL_C6
+  http.on("/api/ota/prepare", HTTP_POST, prepareUpload);
+#endif
 #if defined(SUNRAIL_HELTEC) && !defined(SUNRAIL_WIRED)
   http.on("/api/ble",HTTP_POST,[]{
     if(!auth(true))return;

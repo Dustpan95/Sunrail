@@ -1958,7 +1958,7 @@
       function firmwareUI() {
         const d = data.d,
           wrap = $("#fw");
-        if (!wrap) return;
+        if (!wrap || flashing) return;
         if (offline) {
           wrap.innerHTML = "<h2>Firmware & updates</h2><p>Reconnect to the gateway to check update availability.</p>";
           return;
@@ -1969,7 +1969,7 @@
             d.pending
               ? "Confirming boot"
               : d.ota_open
-                ? "Maintenance open"
+                ? (d.ota_lan ? "Wi-Fi update ready" : "Maintenance open")
                 : "Update locked",
             !d.ota_open,
           ) +
@@ -1986,7 +1986,10 @@
               fmt(d.slot_bytes / 1024, 0) +
               " KiB",
           ) +
-          '<p class="mt">After startup, hold BOOT for three seconds, then release it. Join the Sunrail access point and open 192.168.4.1. Release all outputs before updating. Updates stay unlocked there for ten minutes. Choose a trusted .sru package for the build profile above. The digest checks corruption, not authorship.</p>' +
+          (d.ota_lan
+            ? '<p class="mt">Choose a trusted .sru for this board. Stay on the same local network and keep power connected. The gateway restarts at its usual address. Use a trusted LAN because this dashboard uses HTTP.</p>'
+            : d.pending ? '<p class="mt">Waiting for the new firmware to confirm startup. Keep power connected.</p>'
+            : '<p class="mt">For recovery, hold BOOT for three seconds after startup and release. Join the Sunrail access point and open 192.168.4.1. Updates are available there for ten minutes. Release all outputs first.</p>') +
           (demo
             ? '<p class="notice warn mt">Preview only. No firmware can be uploaded here.</p>'
             : d.ota_open
@@ -2028,6 +2031,7 @@
             )
           )
             return;
+          if(flashing || saving || offline) return;
           let xhr = new XMLHttpRequest();
           xhr.open("POST", "/api/ota");
           xhr.setRequestHeader("X-Sunrail", "1");
@@ -2038,6 +2042,21 @@
           flashing = true;
           const buttons = document.querySelectorAll("button:not(:disabled)");
           buttons.forEach((b) => (b.disabled = true));
+          if(d.ota_lan){
+            msg.textContent="Authorizing this package…";
+            try {
+              const bytes=new Uint8Array(await file.slice(16,48).arrayBuffer());
+              const digest=Array.from(bytes,n=>n.toString(16).padStart(2,"0")).join("");
+              const ticket=await api("ota/prepare",{bytes:file.size,digest});
+              if(!/^[a-f0-9]{32}$/.test(ticket))throw Error("Invalid upload authorization.");
+              xhr.setRequestHeader("X-Sunrail-OTA",ticket);
+            } catch(e) {
+              flashing=false;
+              buttons.forEach(b=>b.disabled=false);
+              msg.textContent=e.message;
+              return;
+            }
+          }
           msg.textContent = "Uploading…";
           xhr.upload.onprogress = (e) => {
             if (e.lengthComputable) progress.value = (100 * e.loaded) / e.total;
@@ -2048,8 +2067,29 @@
             msg.textContent =
               xhr.responseText ||
               "Connection lost. Verify the active version before retrying.";
-            if (xhr.status === 200)
-              toast("Restarting. Rejoin your regular Wi-Fi network.");
+            if (xhr.status === 200) {
+              if(!d.ota_lan){toast("Restarting. Rejoin your regular Wi-Fi network.");return;}
+              flashing=true;
+              buttons.forEach(b=>b.disabled=true);
+              msg.textContent="Restarting. Waiting for the gateway to return on Wi-Fi…";
+              let attempts=0;
+              const reconnect=async()=>{
+                try {
+                  const live=await api("live");
+                  if(live.d.slot && live.d.slot!==d.slot && !live.d.pending) {
+                    location.reload();return;
+                  }
+                  if(live.d.pending)msg.textContent="Connected. Waiting for boot confirmation…";
+                } catch {}
+                if(++attempts<32)setTimeout(reconnect,2500);
+                else {
+                  flashing=false;
+                  buttons.forEach(b=>b.disabled=false);
+                  msg.textContent="Restart unconfirmed. Check the installed version before retrying.";
+                }
+              };
+              setTimeout(reconnect,4500);
+            }
           };
           xhr.send(file);
         };
@@ -2927,7 +2967,7 @@
           if (
             page === 4 &&
             (wasOffline || old.pending !== data.d.pending ||
-              old.ota_open !== data.d.ota_open ||
+              old.ota_open !== data.d.ota_open || old.ota_lan !== data.d.ota_lan ||
               old.slot !== data.d.slot)
           )
             firmwareUI();

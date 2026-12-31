@@ -36,8 +36,18 @@ A change of Wi-Fi network or broker endpoint (including port) requires re-enteri
 
 Build the exact environment in PlatformIO. Select its `Sunrail-<profile>.sru` from `.pio/build/<profile>/` or the corresponding release folder. Every profile has a distinct identifier. Older generic WROOM firmware expects a different identifier and the older wired V3 did not expose OTA. Plan a backed-up USB migration to this version for those devices. Never rename a .bin or edit an OTA header. Release all relay requests and inhibit automation before entering maintenance. The SHA-256 digest detects accidental corruption. It cannot authenticate the publisher.
 
+### Normal Wi-Fi on C6 rc5 and later
+
+If the C6 already runs rc5 or later, stay on the trusted LAN. Open the device's IPv4 address or its `sunrail-….local` hostname from the same subnet, log in and choose **Settings → Firmware & updates → Verify and install** with the matching C6 package selected. Keep power connected. The page checks for the new active slot and reloads after boot confirmation. Verify the version and live readings. Check the device IP directly before retrying if the browser loses contact.
+
+The dashboard requests a single-use authorization tied to the client address, file length and package digest. Start the transfer within 30 seconds of authorization. The receiver still checks the profile and image integrity. HTTP is unencrypted. Keep the dashboard off the public internet and use the recovery AP on untrusted networks. This path grants no equipment-control permissions.
+
+### Maintenance AP on all boards
+
+Use this path to upgrade a C6 from rc3 or rc4, to recover local access or to update the other profiles.
+
 1. Ensure stable power. After startup, hold the board's **BOOT** button (GPIO9 on the C6, GPIO0 on the other boards) for three seconds and release. Holding BOOT during reset can enter serial download mode. Maintenance disconnects normal Wi-Fi and MQTT. Expect telemetry gaps.
-2. Join the setup AP, log in at **http://192.168.4.1/** and open **Settings → Firmware & updates**. Select the .sru file and choose **Verify and install**. The maintenance window lasts ten minutes. A regular LAN client cannot install firmware.
+2. Join the setup AP, log in at **http://192.168.4.1/** and open **Settings → Firmware & updates**. Select the .sru file and choose **Verify and install**. The maintenance window lasts ten minutes. Normal LAN uploads are disabled during maintenance.
 3. Keep power connected. The receiver checks the upload length, target header and both slot addresses and sizes before opening flash. It checks the full SHA-256 digest and ESP image before selecting the alternate slot. A 30-second gap between upload callbacks invalidates the transfer. The HTTP reader may terminate an idle connection earlier. An unsuccessful transfer leaves the current slot selected. After a lost response, check the active version before retrying.
 4. After restart, rejoin the LAN. Check the version and changed slot, Wi-Fi, saved settings, live readings and MQTT. The application update preserves NVS. Keep a USB recovery path available.
 
@@ -51,4 +61,4 @@ Each classic WROOM slot is 1,310,720 bytes at 0x10000 or 0x150000 on 4 MiB flash
 
 Automatic rollback depends on bootloader support. For a pending image the application requests confirmation after 20 seconds once its service loop runs, Wi-Fi or setup AP is available, free heap exceeds 30,000 bytes and MQTT task allocation has no reported failure. It requests rollback if still pending after 120 seconds. This check does not verify sensor accuracy or broker connectivity.
 
-On a spare board, verify first boot, wrong-password fallback, reconnection, settings after power loss, blocked LAN updates, a cancelled transfer and two successful updates alternating slots. Check minimum free heap under sustained browser and MQTT traffic. If the application cannot boot, restore the backup or reflash by USB. A merged full-flash image overwrites settings. Host tests exercise simulated peripherals and cannot establish physical flash recovery or radio reliability.
+On a spare board, verify first boot, wrong-password fallback, reconnection, settings after power loss, rejection of unauthorized LAN uploads, a cancelled transfer and two successful updates alternating slots. Check minimum free heap under sustained browser and MQTT traffic. If the application cannot boot, restore the backup or reflash by USB. A merged full-flash image overwrites settings. Host tests exercise simulated peripherals and cannot establish physical flash recovery or radio reliability.

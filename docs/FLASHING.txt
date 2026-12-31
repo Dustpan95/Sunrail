@@ -1,4 +1,4 @@
-Sunrail 0.8.0-rc4 | Field hardware unverified
+Sunrail 0.8.0-rc5 | Field hardware unverified
 
 Choose the exact board and profile in README.md. Back up existing firmware
 and settings before changing anything. Disconnect loads and field wiring.
@@ -13,7 +13,10 @@ settings, the bootloader and the partition table. Never use it for an
 existing installation whose settings you need to keep.
 
 For updates within this release line, check the running profile in Settings
-and use only its matching Sunrail-<profile>.sru from the maintenance AP.
+and use only its matching Sunrail-<profile>.sru file. On a C6 already running
+rc5 or later, sign in at the device IP from the same trusted subnet.
+For other profiles or an earlier C6, hold BOOT for three seconds after
+startup and join the maintenance AP at http://192.168.4.1/.
 Newly built packages appear in .pio/build/<profile>/. The firmware folder
 in the ZIP is a build snapshot and does not change when you edit the code.
 Older generic WROOM packages and earlier Heltec firmware use different

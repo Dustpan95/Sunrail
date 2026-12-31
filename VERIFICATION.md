@@ -1,3 +1,7 @@
+## C6 rc4 and rc5
+
+The ESP32-C6 Victron builds produced 1,401,248-byte and 1,405,568-byte SRU packages respectively, including the 48-byte envelope. The rc5 partition table matched rc4. The rc5 binary passed ESP image and SRU integrity checks. Dashboard simulations exercised mode changes with static addressing, LAN authorization, recovery AP upload, wrong profile, cancellation, pending boot and reconnect. No live OTA or field-wiring test is implied. The other board profiles retain their existing pin assignments, OTA identifiers and maintenance AP requirement.
+
 # Unified build verification
 
 This is a software verification record for 0.8.0-rc3 on Linux. No board was connected. PlatformIO Core 6.1.19 compiled all four targets using separate cached toolchains. The original ESP32 and Heltec builds use Espressif32 6.10.0 with Arduino-ESP32 2.0.17. The C6 uses pioarduino 55.03.36 with Arduino-ESP32 3.3.6 and the RISC-V GCC 14.2 toolchain. Fresh Windows dependency installation has not been tested. The release tool checks the actual application file, including its image header, alignment and digest.
