@@ -213,7 +213,7 @@ struct Config : integrations::Options {
       if (uint8_t(*p) < 32)
         return false;
     if (*s || !password)
-      strlcpy(out, s, N);
+      memmove(out, s, strlen(s) + 1);
     return true;
   }
   bool read(JsonObject o, const char **networkError=nullptr,bool loading=false) {
