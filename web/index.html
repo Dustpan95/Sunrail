@@ -2979,7 +2979,7 @@
         f.addEventListener("invalid",e=>{
           const b=e.target.closest("[data-area]");
           if(!b)return;
-          search.value="";apply(b.dataset.area);
+          if(b.hidden){search.value="";apply("all");}
           if(b.tagName==="DETAILS")b.open=true;
         },true);
         const dock=f.querySelector('[type="submit"]').parentElement;

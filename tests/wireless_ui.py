@@ -86,5 +86,5 @@ with sync_playwright() as pw:
 import subprocess, sys
 subprocess.run([sys.executable, "tests/controls_ui.py"], check=True)
 
-subprocess.run([sys.executable,"tools/demo.py"],check=True)
-subprocess.run([sys.executable,"tests/dashboard.py"],check=True)
+subprocess.run([sys.executable,'tools/demo.py'],check=True)
+subprocess.run([sys.executable,'tests/dashboard.py'],check=True)
