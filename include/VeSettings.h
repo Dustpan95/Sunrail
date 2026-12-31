@@ -44,8 +44,8 @@ struct VeSettings {
     static_assert(sizeof map/sizeof *map==Count,"missing MPPT field");
     return map[i];
   }
-  static uint64_t bit(int i) {return uint64_t(1)<<i;}
-  static uint64_t group(int a,int b) {return bit(b+1)-bit(a);}
+  static uint64_t fieldBit(int i) {return uint64_t(1)<<i;}
+  static uint64_t group(int a,int b) {return fieldBit(b+1)-fieldBit(a);}
   static int width(int i) {return abs(int(def(i).bytes));}
   static bool event(int i) {return i>=Event0 && i<=Event5;}
   static bool dynamic(int i) {return i==Stage||i==Fault||i==Off||i==Battery||i==Amps||i==Temp||i==Clock;}
@@ -64,9 +64,9 @@ struct VeSettings {
   uint16_t requestId=0;
   char frame[24]{};
   const char *status="Read settings from the charger first.";
-  bool has(int i) const {return (available&bit(i))!=0;}
+  bool has(int i) const {return (available&fieldBit(i))!=0;}
   bool cap(int n) const {return (old[Caps]&(1UL<<n))!=0;}
-  bool changed(int i) const {return (selected&bit(i))!=0;}
+  bool changed(int i) const {return (selected&fieldBit(i))!=0;}
   bool eligible(int k) const {
     switch(k) {
       case Managed: return cap(14);
@@ -156,6 +156,9 @@ struct VeSettings {
        proposed[Limit]>unsigned(ceiling)*10))return "Charge current exceeds the commissioned ceiling or charger rating, or is below 1 A.";
     const unsigned mult=sys/12;
     const auto &p=proposed;
+    if(changed(Limit) && ((has(Tail)&&p[Tail]>p[Limit])||
+       (has(ColdA)&&p[ColdA]!=65535&&p[ColdA]>p[Limit])))
+      return "Reduce tail or cold current to the new maximum first.";
     if(selected&group(Absorb,Days)){
       if(v[Profile]!=255)return "Select User defined first, then read the charger again.";
       const auto lo=v[MinV],hi=v[MaxV];
@@ -225,12 +228,12 @@ struct VeSettings {
       else if(k==Load)proposed[Load]=(proposed[Load]&240)|n;
       else {
         if(k==Profile && n==1 && old[Profile]!=255)continue;
-        if(k==Manual||old[k]!=n){proposed[k]=n;selected|=bit(k);}
+        if(k==Manual||old[k]!=n){proposed[k]=n;selected|=fieldBit(k);}
       }
     }
-    if(proposed[Load]!=old[Load])selected|=bit(Load);
+    if(proposed[Load]!=old[Load])selected|=fieldBit(Load);
     if(!selected)return "No changes. Nothing written.";
-    if((selected&(bit(Profile)|bit(ConfigV)|bit(Manual)|bit(Clock))) && (selected&(selected-1)))
+    if((selected&(fieldBit(Profile)|fieldBit(ConfigV)|fieldBit(Manual)|fieldBit(Clock))) && (selected&(selected-1)))
       return "Save profile, system voltage, clock or manual action separately and read again.";
     if((lastStore && now-lastStore<60000 && !changed(Manual))||
        (changed(Limit)&&lastLimit&&now-lastLimit<60000))return "Wait 60 seconds between persistent saves.";
@@ -243,13 +246,17 @@ struct VeSettings {
     uint64_t todo=selected&~done;
     if(!todo){stop("All changes verified by independent charger reads.",true);return;}
     // Widen paired bounds before narrowing them. Enable periodic actions last.
-    for(int i=ConfigV;i<Count;i++)if(todo&bit(i)){target=i;break;}
+    for(int i=ConfigV;i<Count;i++)if(todo&fieldBit(i)){target=i;break;}
     auto before=[&](int a,int b){
-      if(target==a && (todo&bit(b)))target=b;
+      if(target==a && (todo&fieldBit(b)))target=b;
     };
+    if(target==Limit&&proposed[Limit]<old[Limit]){
+      if((todo&fieldBit(Tail)) && old[Tail]>proposed[Limit])target=Tail;
+      else if((todo&fieldBit(ColdA)) && old[ColdA]!=65535 && old[ColdA]>proposed[Limit])target=ColdA;
+    }
     if(proposed[Absorb]<old[FloatV])before(Absorb,FloatV);
-    if((todo&bit(Days)) && !proposed[Days])target=Days;
-    if(target==Load)for(int k=Low;k<=Event5;k++)if(todo&bit(k)){target=k;break;}
+    if((todo&fieldBit(Days)) && !proposed[Days])target=Days;
+    if(target==Load)for(int k=Low;k<=Event5;k++)if(todo&fieldBit(k)){target=k;break;}
     if(proposed[Low]>=old[High])before(Low,High);
     if((proposed[Night]?proposed[Night]:1140)+50>(old[DayV]?old[DayV]:1190))before(Night,DayV);
     guard=0; phase=Guard;
@@ -272,7 +279,7 @@ struct VeSettings {
       if(guardKey()==Managed&&!has(Managed))++guard;
       if(guard==13){
         if(const char *why=check(actual)){stop(why);return;}
-        if(target==Clock&&actual[Clock]==proposed[Clock]){done|=bit(Clock);next();return;}
+        if(target==Clock&&actual[Clock]==proposed[Clock]){done|=fieldBit(Clock);next();return;}
         phase=Send;
       }
     }
@@ -345,11 +352,11 @@ struct VeSettings {
     if(n!=5+w){stop("Unexpected register length. Read again.");return;}
     const uint32_t raw=w==1?b[4]:w==2?wire::le(b+4):wire::u32(b+4);
     if(phase==Scan||phase==Guard){
-      if(saving && !dynamic(index) && raw!=((done&bit(index))?proposed[index]:old[index])){
+      if(saving && !dynamic(index) && raw!=((done&fieldBit(index))?proposed[index]:old[index])){
         stop("Settings changed on the charger. Read again before editing.");return;
       }
       actual[index]=raw;
-      if(!saving){old[index]=raw;available|=bit(index);}
+      if(!saving){old[index]=raw;available|=fieldBit(index);}
       if(phase==Guard)++guard;else ++index;
       advance();return;
     }
@@ -361,7 +368,7 @@ struct VeSettings {
     }
     if(target==Manual)match=proposed[Manual]==1?raw==7:(raw==0||raw==3||raw==4||raw==5);
     if(!match){stop("Readback mismatch. Result unverified. Read fresh settings.");return;}
-    actual[index]=raw;done|=bit(target);uncertain=false;
+    actual[index]=raw;done|=fieldBit(target);uncertain=false;
     next();
   }
   static void put(JsonObject o,int k,uint32_t raw) {
@@ -390,7 +397,7 @@ struct VeSettings {
     for(int k=0;k<Count;k++){
       if(flags[k])skipped[def(k).key]=flags[k];
       if(has(k))put(values,k,old[k]);
-      if(done&bit(k)){
+      if(done&fieldBit(k)){
         if(k==Manual)verified["stage"]=actual[Stage];else put(verified,k,actual[k]);
         if(k==Load)verified["lighting"]=int((actual[Load]>>7)&1);
       }else if(changed(k))pending.add(def(k).key);

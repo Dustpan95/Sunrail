@@ -100,6 +100,9 @@ int main(){
   http.host="Sunrail-Bench.local:80";http.headers["Origin"]="http://sunrail-bench.local";
   assert(localOrigin() && canUpload());
   DynamicJsonDocument edit(8192);cfg.write(edit.to<JsonObject>());
+#ifdef SUNRAIL_VICTRON
+  edit["limitCap"]=21;
+#endif
   edit["host"]="broker.local";edit["remote"]=true;edit["veWrite"]=true;
   edit["commandKey"]="0123456789abcdef0123456789abcdef";
   edit["admin"]="replacementAdmin";edit["apKey"]="replacementSetup";
@@ -131,6 +134,9 @@ int main(){
   maintenance=ap=false;WiFi.online=true;http.local=WiFi.localIP();
   assert(http.request(HTTP_POST,"config",settings)==200 && rebootAt && writes);
   rebootAt=0;assert(cfg.load() && cfg.lan.fixed() && cfg.remote && cfg.veWrite);
+#ifdef SUNRAIL_VICTRON
+  assert(cfg.limitCap==21);
+#endif
   assert(!strcmp(cfg.admin,"replacementAdmin") && !strcmp(cfg.apKey,"replacementSetup"));
   assert(!strcmp(cfg.wifiKey,"example123"));
   assert(http.request(HTTP_GET,"config")==401);

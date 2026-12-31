@@ -17,6 +17,13 @@ with sync_playwright() as pw:
         stored={}
         station=False
         commands=[]
+        editor=[]
+        actual=dict(mode=1,stage=4,off=0,mask=2,network=0,managed=0,profile=255,caps=0xc0e72,tx=0,rx=0,
+                    min_v=8,max_v=17.4,configured_v=12,system_v=12,terminal_v=13.25,out_a=4.5,temperature_c=None,
+                    limit_a=20,rated_a=30,absorb_v=14.2,float_v=13.5,adaptive=1,absorb_h=4,tail_a=2,rebulk_v=.1,
+                    cold_limit_a=-1,cold_cutoff_c=5,comp_mv_k=0,equalize_pct=8,equalize_v=16.1,equalize_h=1,
+                    equalize_days=0,equalize_stop=1,load_mode=5,low_v=12,high_v=13,lighting=0,clock_min=None,
+                    event0=dict(anchor=1,offset_min=-20,percent=80))
         page=br.new_page(viewport={"width":390,"height":810})
         errors,saves,posts=[],[],[]
         page.on("pageerror",lambda err: errors.append(str(err)))
@@ -32,8 +39,15 @@ with sync_playwright() as pw:
                 assert req.headers["x-sunrail"]=="1"
                 posts.append(path)
                 if path in ("output","charger"): commands.append(req.post_data_json)
+                if path=="victron":
+                    editor.append(req.post_data_json)
+                    return route.fulfill(status=202,body="82318")
                 if path=="config": saves.append(req.post_data_json)
                 return route.fulfill(body="Saved")
+            if path=="victron":
+                applied="changes" in editor[-1]
+                reply=dict(snapshot=82318,busy=False,ready=not applied,saving=applied,ok=True,values=actual,
+                           ceiling_a=25,verified=editor[-1].get("changes",{}),status="Verified" if applied else "Read")
             if path=="config":
                 reply=dict(**base,bms=full,vrx=pins[0],vtx=pins[1],brx=pins[2],btx=pins[3],topic="solar",
                            port=1883,period=5,timeZone=0,sunday=True,limitCap=0,relayPin=47 if wired else -1 if c6 else 25,
@@ -155,6 +169,36 @@ with sync_playwright() as pw:
             page.click("#chargeFet")
             page.wait_for_function("data.control.challenge===40126")
             assert commands[1:]==[dict(op="inverter.on",challenge=40124),dict(op="bms.charge_off",challenge=40125)]
+        # Reading, staging and restoring never post a SET. Verify the exact
+        # transaction body and ensure the independent result is displayed.
+        assert not editor and page.is_visible("[name=limitCap]")
+        page.click("#veRead")
+        page.wait_for_selector("#ve_limit_a")
+        assert editor==[dict(read=True)] and page.input_value("#ve_limit_a")=="20"
+        assert "No sensor reading" in page.inner_text("#veBody")
+        if not full: page.select_option("#veBank","lfp")
+        assert page.is_disabled("#ve_equalize_v") and page.is_disabled("#veSave")
+        page.locator("#veEditor summary").filter(has_text="Charge curve").first.click()
+        page.fill("#ve_absorb_v","13.2")
+        assert page.is_disabled("#veSave")
+        page.fill("#ve_absorb_v","14.1")
+        page.locator("#veEditor summary").filter(has_text="My charge curves").click()
+        page.fill("#vePresetName","My curve")
+        page.click("#veStore")
+        page.fill("#ve_absorb_v","14.2")
+        page.click("#veUse")
+        assert page.input_value("#ve_absorb_v")=="14.1"
+        page.click("#veUndo")
+        if not full: page.select_option("#veBank","lfp")
+        page.fill("#ve_limit_a","18.5")
+        assert "20 A → 18.5 A" in page.inner_text("#veChanges")
+        assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
+        assert editor==[dict(read=True)]
+        page.click("#veSave")
+        page.wait_for_function("document.querySelector('#veStatus').textContent.includes('Verified')")
+        assert editor[-1]==dict(snapshot=82318,challenge=40123+len(commands),battery="lfp",changes=dict(limit_a=18.5))
+        assert len(editor)==2 and not errors,errors
+        print("MPPT editor, preset staging, dependencies and changed-only save passed",name)
         page.fill("[name=admin]","fixture-password")
         page.check("[name=veWrite]")
         page.click('form [type=submit]')

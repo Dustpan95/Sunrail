@@ -168,7 +168,7 @@ int main(){
   {
     Solar f;f.load();f.reject=0xEDF6;
     assert(f.save(R"("limit_a":15,"float_v":13.4,"tail_a":2)")==202);
-    assert(f.writes.size()==2 && bus.editor.done==E::bit(E::Limit) && bus.editor.failedFlag==4);
+    assert(f.writes.size()==2 && bus.editor.done==E::fieldBit(E::Limit) && bus.editor.failedFlag==4);
     assert(http.request(HTTP_GET,"victron")==200 && http.response.find("\"verified\":{\"limit_a\":15}")!=string::npos);
   }
   {

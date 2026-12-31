@@ -670,6 +670,14 @@
         #energy td { padding: 0; border: 0; }
         #energy td::before { content: attr(data-label); float:left; color:var(--mute); font-weight:400; }
       }
+      #veEditor .row {flex-wrap:wrap;gap:12px}
+      #veEditor .veGroup {border-top:1px solid var(--line);padding:16px 0}
+      #veEditor .veReview {background:var(--bg);padding:16px;border-radius:10px}
+      #veEditor fieldset {min-width:0;display:grid;gap:8px}
+      #veEditor .muted {font-size:12px;font-weight:400}
+      #veEditor .detail {gap:8px;flex-wrap:wrap}
+      #veStatus,#veChanges {white-space:pre-line;overflow-wrap:anywhere;line-height:1.65}
+      #veChanges {font-weight:600;margin:10px 0}
       #sample, .detail b {
         overflow-wrap: anywhere;
       }
@@ -1895,7 +1903,293 @@
           }
         }
       }
+      // The MPPT editor is outside the gateway configuration form. Typing,
+      // loading a preset and polling status only change the local proposal.
+      function victronEditor() {
+        const panel=$("#veEditor");
+        if(!panel || demo)return;
+        const find=s=>panel.querySelector(s);
+        const notice=find("#veStatus"), read=find("#veRead"), body=find("#veBody");
+        let waiting=false, snapshot, fields=[], received=0, draft={}, warnings=[];
+        const has=(v,k)=>Object.hasOwn(v,k);
+        const say=t=>{notice.textContent=t;};
+        const profiles={1:"Physical rotary selector",255:"User defined"};
+        const anchors={1:"Sunset",2:"Solar midnight",3:"Sunrise"};
+        function eventText(v) {
+          return anchors[v.anchor] ? anchors[v.anchor]+" "+(v.offset_min>=0?"+":"")+v.offset_min+" min · "+v.percent+"%" : "Unused or unrecognized";
+        }
+        function link() {
+          const d=data.d,c=data.control||{};
+          return !waiting&&!sending&&!saving&&!flashing&&!offline&&data.v.ok&&
+            d.veDuplex!==false && !d.pending && !c.busy && c.local &&
+            d.pid===0xa056 && d.fw===0x174;
+        }
+        panel.refresh=()=>{
+          read.disabled=!link();
+          if(!waiting && !snapshot) {
+            find("#veHint").textContent=data.d.veDuplex===false ?
+              "Select RX & TX under Serial connections, then save and restart." :
+              link() ? "Read current settings from the MPPT before editing. Reading does not change the charger." :
+              "Requires a live SmartSolar 100/30 (A056, 1.74), duplex UART and an idle local admin session.";
+          }
+          if(snapshot&&!waiting)review();
+        };
+        function optionList(options,value) {
+          return Object.entries(options).map(([k,label])=>'<option value="'+k+'"'+(k==value?' selected':'')+'>'+esc(label)+'</option>').join("");
+        }
+        function draw(s) {
+          snapshot=s;received=Date.now();fields=[];
+          const v=s.values, user=v.profile===255, lfp=C.bms||v.profile===8;
+          const info=(text)=>'<p class="mt">'+esc(text)+'</p>';
+          const custom="Select User defined and read again.";
+          const range=v.min_v!=null && v.max_v!=null;
+          const disabled=!user?custom:!range?"Charger voltage range unavailable.":"";
+          const group=(title,help,html,open=false)=>html?'<details class="veGroup"'+(open?' open':'')+'><summary>'+title+'</summary>'+info(help)+'<div class="inputs">'+html+'</div></details>':"";
+          function field(k,title,unit,min,max,step=1,lock="",options=null) {
+            if(!has(v,k))return "";
+            const value=k==="profile"&&!user?1:v[k],id="ve_"+k;
+            const display=x=>options ? options[x]??"Unknown ("+x+")" : x==null?"Unknown":x===-1&&k==="cold_limit_a"?"Follow maximum":x+" "+unit;
+            if(options&&!has(options,value))lock="Unknown charger option.";
+            fields.push({k,id,title,value,display,lock});
+            let input=options?'<select id="'+id+'">'+optionList(options,value)+'</select>':
+              '<input id="'+id+'" type="number" step="'+step+'" min="'+min+'" max="'+max+'" value="'+(value??"")+'">';
+            if(lock)input=input.replace(' id=', ' disabled id=');
+            return '<label>'+title+(unit?" · "+unit:"")+input+'<span class="muted">Current · '+esc(display(value))+(lock?" · "+esc(lock):"")+'</span></label>';
+          }
+          const choose=(k,title,options,lock="")=>field(k,title,"",0,0,1,lock,options);
+          const volt=(k,title)=>field(k,title,"V",v.min_v??0,v.max_v??0,.01,disabled);
+          const mul=v.system_v/12;
+          let timers="";
+          for(let i=0;i<6;i++){
+            const k="event"+i,t=v[k];if(!t)continue;
+            const title="Event "+(i+1),id="ve_"+k;
+            fields.push({k,id,title,value:t,display:eventText,event:true});
+            timers+='<fieldset id="'+id+'"><legend>'+title+'</legend><label>Anchor<select>'+optionList({0:"Unchanged",...anchors},anchors[t.anchor]?t.anchor:0)+
+              '</select></label><label>Offset · min<input type="number" min="-720" max="720" value="'+(anchors[t.anchor]?t.offset_min:0)+'"></label>'+
+              '<label>Brightness · %<input type="number" min="0" max="100" value="'+(anchors[t.anchor]?t.percent:0)+'"></label><span class="muted">Current · '+esc(eventText(t))+'</span></fieldset>';
+          }
+          body.innerHTML=
+            '<div class="mt">'+line("SmartSolar 100/30","A056 · 1.74")+
+            line("Charger switch",v.mode===1?"Enabled":v.mode===4?"Disabled":"Unknown")+
+            line("Battery terminals",v.terminal_v+" V · "+v.system_v+" V system")+
+            line("Battery preset",user?"User defined":"Rotary · type "+v.profile)+
+            line("Charge voltage range",range?v.min_v+"–"+v.max_v+" V":"Unavailable")+
+            line("Battery temperature",v.temperature_c==null?"No sensor reading":v.temperature_c+" °C")+
+            line("Network / BMS",v.network||v.managed?"Managed · edits locked":"Standalone")+'</div>'+
+            info(C.bms?"The active four-cell JBD must permit charge.":"No independent BMS check. Verify battery chemistry and limits with the battery manufacturer.")+
+            '<div class="inputs"><label>Connected battery<select id="veBank"'+(lfp?' disabled':'')+'>'+
+            '<option value="">Choose before saving</option><option value="lfp"'+(lfp?' selected':'')+'>LiFePO₄</option><option value="lead">Sealed lead / AGM / gel</option><option value="flooded">Flooded lead · equalization approved</option></select></label></div>'+
+            group("Charge current & profile","Use the switch above to disable charging before changing the system voltage or preset. Save each separately. Returning to rotary applies the physical selector, which cannot be moved remotely.",
+              field("limit_a","Maximum charge current","A",1,Math.min(s.ceiling_a,v.rated_a),.1,s.ceiling_a?"":"Set the Victron write ceiling in Command permissions first.")+
+              choose("configured_v","System voltage",{0:"Auto at startup",12:"12 V",24:"24 V"})+
+              choose("profile","Battery preset",profiles,v.caps&2?"":"Rotary capability unavailable."),true)+
+            group("Charge curve","Times are decimal hours. Fixed absorption still ends early if tail current is nonzero. Re-bulk starts below float minus the offset.",
+              volt("absorb_v","Absorption")+volt("float_v","Float")+
+              choose("adaptive","Absorption timing",{0:"Fixed",1:"Adaptive"},disabled)+
+              field("absorb_h","Maximum absorption","h",0,12.98,.01,disabled)+
+              field("tail_a","Tail current · 0 disables","A",0,v.rated_a,.1,disabled)+
+              field("rebulk_v","Re-bulk offset","V",0,v.system_v,.01,disabled))+
+            (user&&range?'<details class="veGroup"><summary>My charge curves</summary>'+
+              info("Store proposed curve values in this browser for this bank voltage. Loading a curve only stages edits. The charge limit, switch and lighting schedule are excluded.")+
+              '<div class="inputs"><label>Saved curve<select id="vePresets"></select></label><label>Curve name<input id="vePresetName" maxlength="32"></label></div>'+
+              '<div class="actions"><button id="veStore" type="button">Store locally</button><button id="veUse" type="button">Stage curve</button><button id="veRemove" type="button">Delete local curve</button></div></details>':"")+
+            group("Temperature",v.temperature_c==null?"No battery temperature reading. Low-temperature protection needs a live VE.Smart battery sensor. A stored threshold alone provides no protection.":"The coefficient applies to the whole bank. Cold current 0 stops charge below the threshold. Use −1 to follow the maximum.",
+              field("comp_mv_k","Compensation","mV/°C",-21*mul,21*mul,.01,disabled)+
+              field("cold_cutoff_c","Low temperature","°C",-40,60,.01,disabled)+
+              field("cold_limit_a","Cold current · −1 follows max, 0 stops","A",-1,v.rated_a,.1,disabled))+
+            group("Equalization","Only for batteries approved for equalization. Never equalize lithium. Manual start requires absorption or float and charging current.",
+              volt("equalize_v","Equalization voltage")+
+              field("equalize_days","Repeat · 0 disables","days",0,250,1,disabled)+
+              field("equalize_pct","Charge current fraction","%",1,100,1,disabled)+
+              choose("equalize_stop","Stop condition",{0:"Fixed time",1:"On voltage"},disabled)+
+              field("equalize_h","Maximum duration","h",.01,12.98,.01,disabled)+
+              ((v.caps&32)?'<label>One-time action<select id="veManual"><option value="0">None</option>'+(v.stage===7?'<option value="2">Stop manual equalization</option>':'<option value="1">Start manual equalization</option>')+'</select></label>':""))+
+            group("Virtual load","This model has no physical load terminals. Stored settings cannot drive the TX pin while it carries VE.Direct. Always on removes low-voltage load protection.",
+              choose("load_mode","Load control",{0:"Off",1:"BatteryLife",2:"Conventional 1",3:"Conventional 2",4:"Always on",...(v.caps&2048?{5:"User hysteresis",6:"User window"}:{}),...(has(v,"aes_min")?{7:"AES"}:{})})+
+              field("low_v","Low threshold","V",8*mul,17.4*mul,.01)+field("high_v","High threshold","V",8*mul,17.4*mul,.01)+
+              field("aes_min","AES hold","min",0,1440))+
+            group("Streetlighting","Sunrise must exceed sunset by 0.50 V. Zero selects the factory threshold. Solar clock overrides expire after five days. Saving a schedule does not switch TX to PWM.",
+              choose("lighting","Lighting timer",{0:"Off",1:"On"})+
+              field("night_v","Sunset threshold","V",0,100,.01)+field("day_v","Sunrise threshold","V",0,100,.01)+
+              field("sunset_min","Sunset delay","min",0,60)+field("sunrise_min","Sunrise delay","min",0,60)+
+              field("midnight_min","Midpoint shift","min",-720,720)+field("dim_s","Dimming","s per %",0,9)+
+              field("clock_min","Solar clock · from midnight","min",0,1439)+timers)+
+            '<details class="veGroup"><summary>VE.Direct & availability</summary>'+
+            line("TX function",["VE.Direct","Pulse","PWM","Inverted PWM","Virtual load"][v.tx]??"Unavailable")+
+            line("RX function",["Remote on/off","Load configuration","Inverted load","Normal load"][v.rx]??"Unavailable")+
+            info("Reassigning the pins can interrupt control or telemetry. Use VictronConnect with the required cable. Only settings returned by this charger are shown.")+
+            (Object.keys(s.unsupported||{}).length?info("Unavailable on device · "+Object.keys(s.unsupported).join(", ")):"")+'</details>'+
+            '<div class="veReview"><h3>Proposed changes</h3><div id="veChanges"></div><p id="veWhy"></p>'+
+            '<div class="actions"><button type="button" id="veSave" class="primary" disabled>Save changes to Victron</button><button type="button" id="veUndo">Discard edits</button></div></div>';
+          if(find("#vePresets"))bindCurves(v);
+          find("#veSave").onclick=commit;
+          find("#veUndo").onclick=()=>{const stamp=received;draw(snapshot);received=stamp;review();};
+          body.oninput=body.onchange=review;
+          review();
+        }
+        function bindCurves(v) {
+          const select=find("#vePresets"),name=find("#vePresetName"),storage="sunrail.curves.A056."+v.system_v;
+          const keys=["absorb_v","float_v","adaptive","absorb_h","tail_a","rebulk_v","comp_mv_k",
+            "cold_cutoff_c","cold_limit_a","equalize_v","equalize_pct","equalize_stop","equalize_h","equalize_days"];
+          let list=[];
+          try{
+            list=JSON.parse(localStorage.getItem(storage)||"[]");
+            if(!Array.isArray(list))list=[];
+            list=list.filter(x=>typeof x?.name==="string"&&x.values);
+          }catch{list=[]}
+          function refresh(i){
+            select.replaceChildren(...list.map((p,n)=>new Option(p.name,String(n))));
+            select.selectedIndex=i;
+            find("#veUse").disabled=find("#veRemove").disabled=!list.length;
+          }
+          function persist(i){
+            try{localStorage.setItem(storage,JSON.stringify(list));refresh(i);toast("Local curves saved.");}
+            catch{toast("Browser storage unavailable.");}
+          }
+          refresh(0);
+          select.onchange=()=>{name.value=list[select.selectedIndex]?.name||""};
+          find("#veStore").onclick=()=>{
+            const label=name.value.trim(), values={};
+            if(!label)return toast("Give this curve a name.");
+            for(const k of keys){
+              const el=find("#ve_"+k);
+              if(!el||el.disabled)continue;
+              if(!el.value||!el.checkValidity())return toast("Check curve values before storing.");
+              values[k]=+el.value;
+            }
+            let i=list.findIndex(x=>x.name===label);
+            if(i<0)i=list.length;
+            else if(!confirm("Replace this local curve?"))return;
+            list[i]={name:label,values};persist(i);
+          };
+          find("#veUse").onclick=()=>{
+            const saved=list[select.selectedIndex]?.values;
+            if(!saved)return;
+            for(const k of keys){
+              const el=find("#ve_"+k);
+              if(el&&!el.disabled&&Number.isFinite(saved[k]))el.value=saved[k];
+            }
+            review();toast("Review the proposed changes. Nothing written.");
+          };
+          find("#veRemove").onclick=()=>{
+            if(!confirm("Delete this browser’s selected curve?"))return;
+            list.splice(select.selectedIndex,1);persist(0);
+          };
+        }
+        function review() {
+          if(!snapshot||!find("#veSave"))return;
+          const s=snapshot, v=s.values, bank=find("#veBank").value;
+          const changed=[], labels=[];
+          draft={};warnings=[];
+          const manual=+(find("#veManual")?.value||0);
+          const mode=+(find("#ve_load_mode")?.value??0);
+          for(const f of fields) {
+            const el=find("#"+f.id);
+            let val;
+            if(f.event) {
+              const anchor=+el.querySelector("select").value;
+              const [offset,level]=el.querySelectorAll("input");
+              const inactive=!anchor;
+              for(const input of [offset,level])input.disabled=inactive;
+              if(inactive)continue;
+              if([offset,level].some(i=>!i.checkValidity()||!i.value))warnings.push("Check "+f.title);
+              val={anchor,offset_min:+offset.value,percent:+level.value};
+            }else{
+              const eq=f.k.startsWith("equalize_");
+              el.disabled=!!f.lock || (eq && bank!=="flooded" && !(f.k==="equalize_days"&&v.equalize_days>0)) ||
+                (["low_v","high_v"].includes(f.k)&&mode<5)||(f.k==="aes_min"&&mode!==7);
+              if(f.lock)continue;
+              val=el.value===""?null:+el.value;
+              if(val===f.value)continue;
+              if(el.disabled||val===null||!el.checkValidity())warnings.push("Check "+f.title);
+            }
+            if(JSON.stringify(val)===JSON.stringify(f.value))continue;
+            draft[f.k]=val;
+            changed.push(f.k);
+            labels.push(f.title+" · "+f.display(f.value)+" → "+f.display(val));
+          }
+          if(manual) {
+            draft.manual=manual;changed.push("manual");
+            labels.push(manual===1?"Start manual equalization":"Stop manual equalization");
+            if(manual===1 && (bank!=="flooded"||![4,5].includes(v.stage)||v.out_a<=0))
+              warnings.push("Start requires an approved flooded battery and charging in absorption or float.");
+          }
+          if(changed.length>12)warnings.push("Save up to 12 fields at a time.");
+          if(changed.length>1&&changed.some(k=>["manual","configured_v","profile","clock_min"].includes(k)))
+            warnings.push("Apply profile, system voltage, clock or manual action separately.");
+          if(changed.some(k=>k==="configured_v"||k==="profile")&&(v.mode!==4||v.stage!==0))
+            warnings.push("Disable charging above, then read settings again before changing the preset or voltage.");
+          const next={...v,...draft};
+          if(changed.some(k=>["absorb_v","float_v"].includes(k))&&next.absorb_v<next.float_v)
+            warnings.push("Float voltage exceeds absorption.");
+          if(bank==="lfp"&&((draft.absorb_v??0)>14.6*v.system_v/12 || draft.comp_mv_k || draft.equalize_days))
+            warnings.push("Check lithium voltage limits. Disable equalization and compensation.");
+          if(changed.some(k=>["low_v","high_v","load_mode"].includes(k))&&mode>=5&&next.low_v>=next.high_v)
+            warnings.push("High voltage must exceed low voltage.");
+          if(Date.now()-received>=300000)warnings.push("Settings expired. Read again.");
+          if(!bank&&changed.length)warnings.push("Select the connected battery type.");
+          if(!link()||!data.control?.challenge)warnings.push("Wait for a live connection and command permission.");
+          if(v.network||v.managed)warnings.push("Externally managed charger. Local edits locked.");
+          if(!chargerOnly(C.profile)&&(!C.bms||!data.control?.battery_ok||data.b?.series!==4))
+            warnings.push("Full profiles require a live four-cell BMS with charging permitted.");
+          find("#veChanges").textContent=labels.join("\n")||"No changes";
+          find("#veWhy").textContent=warnings.join(" ")||"Only these changes will be written. Partial saves are possible.";
+          find("#veSave").disabled=!changed.length||!!warnings.length||waiting;
+        }
+        async function run(payload) {
+          if(waiting)return;
+          const savingNow=!!payload.changes;
+          waiting=true;read.disabled=true;
+          if(find("#veSave"))find("#veSave").disabled=true;
+          say(savingNow?"Rechecking the charger before writing…":"Reading settings from the charger…");
+          let accepted=false;
+          try {
+            const id=Number(await api("victron",payload));
+            accepted=true;
+            snapshot=null;body.innerHTML="";
+            if(savingNow)delete data.control.challenge;
+            for(let i=0;i<105;i++){
+              await new Promise(resolve=>setTimeout(resolve,500));
+              if(!panel.isConnected)return;
+              const s=await api("victron");
+              if(s.snapshot!==id||s.saving!==savingNow)throw Error("A different request replaced this result.");
+              if(s.busy){say(s.status);continue;}
+              if(!savingNow && s.ready){draw(s);say(s.status);find("#veHint").textContent="";return;}
+              const confirmed=Object.entries(s.verified||{}).map(([k,v])=>k+" = "+(typeof v==="object"&&v?eventText(v):v));
+              say([s.status, s.flag?"Charger flag "+s.flag+" on "+hex(s.register):"",
+                confirmed.length?"Verified · "+confirmed.join(", "):"",
+                s.unverified?.length?"Unverified or unsent · "+s.unverified.join(", "):"",
+                s.uncertain?"The last write may have taken effect. Do not repeat it blindly.":"",
+                "Read settings again before editing."].filter(Boolean).join(" "));
+              return;
+            }
+            throw Error("Timed out.");
+          } catch(err) {
+            say(err.message+(savingNow?" Check the charger before retrying.":""));
+          } finally {
+            waiting=false;
+            if(!accepted&&savingNow)tick();
+            panel.refresh();
+          }
+        }
+        function commit() {
+          if(!snapshot||waiting)return;
+          review();
+          if(find("#veSave").disabled)return;
+          const warning=draft.profile===1?"The physical switch will determine the curve. Verify its position. ":
+            draft.configured_v===0?"Connect the battery before PV for automatic detection. ":"";
+          if(!confirm(warning+"Apply these changes to the connected SmartSolar?\n\n"+find("#veChanges").textContent+
+            "\n\nCheck battery limits. A failed save may leave some changes applied."))return;
+          run({snapshot:snapshot.snapshot,battery:find("#veBank").value,changes:draft,challenge:data.control.challenge});
+        }
+        read.onclick=()=>{
+          if(snapshot && Object.keys(draft).length&&!confirm("Discard edits and read the charger again?"))return;
+          run({read:true});
+        };
+        panel.refresh();
+      }
       function chargerUI() {
+        $("#veEditor")?.refresh?.();
         outputUI();
         const wrap = $("#chargerControl");
         if (!wrap || flashing) return;
@@ -2361,6 +2655,9 @@
         view.innerHTML =
           (C.wired?'<div class="box"><h2>Heltec V3 · Wired</h2><p>VE.Direct on 4/5 and JBD on 6/7. Use your normal Wi-Fi connection for equipment commands and firmware updates.</p></div>':"") +
           '<div id="chargerControl" class="box"></div>' +
+          (demo?"":'<section class="box mt" id="veEditor"><div class="row"><h2>Victron settings</h2>'+
+          '<button type="button" id="veRead">Read from charger</button></div><p id="veHint"></p>'+
+          '<p class="mt" role="status" id="veStatus"></p><div id="veBody"></div></section>') +
           '<div class="box mt"><h2>Maximum charge current</h2><p id="actualLimit"></p>' +
           '<div class="actions"><label>New limit · A<input id="amps" type="number" min="1" max="'+(C.limitCap || 0)+'" placeholder="Whole amps"></label>' +
           '<button id="setLimit">Write to Victron</button></div><p>' +
@@ -2418,12 +2715,12 @@
           if(h)h.insertAdjacentHTML("beforeend",'<p>Heater permissive · GPIO13. An open switch blocks heat. Close to GND to permit Auto.</p>');
         }
         if(chargerOnly(C.profile)){
-          $("#chargerControl").insertAdjacentHTML("beforebegin",'<div class="box"><h2>'+(C.profile==="esp32-c6-victron"?"ESP32-C6":"ESP32-WROOM")+' · Victron only</h2><p>Only the charger UART is active. Local switching requires a two-way link and a supported charger. MQTT permission is separate. Charge current limits require a full build and live BMS.</p></div>');
+          $("#chargerControl").insertAdjacentHTML("beforebegin",'<div class="box"><h2>'+(C.profile==="esp32-c6-victron"?"ESP32-C6":"ESP32-WROOM")+' · Victron only</h2><p>Only the charger UART is active. Local switching requires a two-way link and a supported charger. MQTT permission is separate. For LAN current changes, set a ceiling under Command permissions. No JBD check is available on this profile.</p></div>');
           $("#outputControl").hidden=true;
           $("#p_tls").closest("details").querySelector("summary").textContent="Broker security";
           $("#p_tls").closest("details").querySelector("p").textContent="MQTT TLS requires a trusted CA and a valid clock.";
           $("#setLimit").closest(".box").hidden=true;
-          for(const k of ["bms","brx","btx","bmsWrite","limitCap","relayWrite"])
+          for(const k of ["bms","brx","btx","bmsWrite","relayWrite"])
             f.elements[k].closest("label").hidden=true;
           for(const k of ["relayMode","schedule"]) f.elements[k].closest(".box").hidden=true;
           for(const el of f.querySelectorAll("[data-plant]")){
@@ -2456,6 +2753,7 @@
         f.elements.relayMode.onchange();
         $("#discover").onclick = networks;
         firmwareUI();
+        victronEditor();
         chargerUI();
         if (demo) {
           for (let k of [
@@ -2522,7 +2820,7 @@
           if (a.offMinute===a.onMinute) return toast("Choose different off and restart times.");
           if (a.schedule && (a.relayMode!==1 || !a.bms || (!demo && !a.ssid)))
             return toast("Scheduling needs a maintained relay, BMS polling and Wi-Fi for NTP.");
-          if (a.limitCap && !a.bms) return toast("Enable BMS polling or lock current changes with a zero ceiling.");
+          if (a.limitCap && !a.bms && !chargerOnly(C.profile)) return toast("Enable BMS polling or lock current changes with a zero ceiling.");
           a.sunday = a.sunday === "true";
           a.plant=plantDefaults();
           for(const el of f.querySelectorAll("[data-plant]")){
@@ -2755,7 +3053,7 @@
               schedule_state:demoPending?"quiet":demoBlocked?"restart_blocked":demoRelay?"armed":"manual_off"},
             name: mock.name,
             node: "sunrail-demo",
-            version: "0.8.0-rc6",
+            version: "0.8.0-rc7",
             slot: "app0",
             slot_bytes: 1310720,
             image_bytes: 894976,
