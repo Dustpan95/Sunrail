@@ -1,4 +1,4 @@
-> **Historical Bluetooth and radio reference** · The environments below were specific to [hardware/field-bench](https://github.com/Dustpan95/Sunrail/tree/hardware/field-bench). For the current wired target use [heltec-v3](Heltec-Wired.md).
+> **Historical Bluetooth and radio reference** · The Bluetooth and mesh build commands below apply to the [original field-bench snapshot](https://github.com/Dustpan95/Sunrail/tree/c31b3d2b17d69d6f0fef31efa0d5a92d456cd26f). Use that revision for `heltec_v3_ble` and `heltec_v3_mesh`. These experimental environments are outside the rc5 release. For the current wired target use [heltec-v3](Heltec-Wired.md).
 
 # One-board Sunrail on Heltec WiFi LoRa 32 V3
 

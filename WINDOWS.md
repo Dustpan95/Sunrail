@@ -31,12 +31,12 @@ The offline check runs without a connected board. To test the utility itself wit
 In a fresh PowerShell directory with Git for Windows installed, run
 
 ```powershell
-git clone --branch feature/unified-platformio https://github.com/Dustpan95/Sunrail.git
+git clone --branch main https://github.com/Dustpan95/Sunrail.git
 cd Sunrail
 code .
 ```
 
-Alternatively, extract the ZIP and open the **Sunrail** folder with **File → Open Folder**. Only the Git clone has history and can pull changes. For subsequent updates save your edits, check `git status` and use `git pull --ff-only` on the feature branch. If the branches diverge, review them before integrating.
+Alternatively, extract the ZIP and open the **Sunrail** folder with **File → Open Folder**. Only the Git clone has history and can pull changes. For subsequent updates save your edits, check `git status` and use `git pull --ff-only` on `main`. If the branches diverge, review them before integrating.
 
 Install the [PlatformIO IDE extension](https://marketplace.visualstudio.com/items?itemName=platformio.platformio-ide). Open the folder with platformio.ini and wait for PlatformIO Core. **Ctrl+Shift+B** opens the profile picker. The custom task uses the Python launcher (`py -3`). With just PlatformIO, use **Project Tasks → environment → General → Build**. You do not need to connect a board. For the displayless C6-WROOM-1-N8, choose **esp32-c6-victron** or run `pio run -e esp32-c6-victron` in the PlatformIO terminal. See the [C6 quick start](README.md#esp32-c6-wroom-1-n8-quick-start). The default upload target is still the original ESP32. The build picker does not set an upload target. Use **Project Tasks → esp32-c6-victron → General → Upload** for that board.
 

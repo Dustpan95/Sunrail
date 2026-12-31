@@ -1,6 +1,6 @@
 # Sunrail field bench
 
-For an ESP32-S3 with an onboard radio and display, use the [Heltec V3 dual-UART controller](Heltec-Wired.md) or the [legacy BLE monitor](Heltec.md). Their pin assignments are distinct from the readers below.
+For an ESP32-S3 with an onboard radio and display, use the [Heltec V3 dual-UART controller](Heltec-Wired.md) or see the [archived BLE monitor](Heltec.md). Their pin assignments are distinct from the readers below.
 
 The legacy field bench keeps the full WROOM app separate from small USB monitors. No physical equipment, isolation, relays, displays or RF paths have been verified. Test on loose boards first. Never install a bench binary over a commissioned controller. Keep a backup of the existing firmware and settings.
 
@@ -11,7 +11,7 @@ The legacy field bench keeps the full WROOM app separate from small USB monitors
 | Field bench → monitor-only-waveshare | ESP32-C6-LCD-1.47 with ST7789 screen | Native USB CDC and LCD |
 | Field bench → monitor-only-pico2w | RP2350 Pico 2 W | Native USB CDC |
 
-Run `sh bench/build.sh waveshare` (or `wroom`, `pico2w`) from the repository root with the cores and libraries in [the build workflow](../.github/workflows/bench.yml). These monitors use the shared production protocol decoders. They query the JBD 03 status every second and cycle five Victron GET registers at 300 ms intervals. The two-second JSON line includes electrical readings, both BMS temperatures, the raw protection word in decimal, MPPT fault code, internal MPPT temperature and sensed battery temperature if available. Missing readings become null. Monitors have no persistent configuration, Wi-Fi, OTA, relay control or write commands. Only the full WROOM build has the normal controller features.
+Run `sh bench/build.sh waveshare` (or `wroom`, `pico2w`) from the repository root with the cores and libraries in [the build workflow](../.github/workflows/bench.yml). These monitors use the shared production protocol decoders. They query the JBD 03 status every second and cycle five Victron GET registers at 300 ms intervals. The two-second JSON line includes electrical readings, both BMS temperatures, the raw protection word in decimal, MPPT fault code, internal MPPT temperature and sensed battery temperature if available. Missing readings become null. Monitors have no persistent configuration, Wi-Fi, OTA, relay control or write commands. For updates over normal Wi-Fi, use one of the [four rc5 gateway profiles](../README.md#choose-one-build) and its matching `.sru` file. The displayless C6 gateway and the C6 LCD reader use different firmware.
 
 ## I/O plan
 

@@ -1,6 +1,6 @@
 # Sunrail
 
-**0.8.0-rc5** · One PlatformIO project for four solar gateway configurations. Each build embeds the dashboard, Wi-Fi setup, configurable NTP, MQTT, diagnostics and an OTA receiver. The C6 firmware has been compiled and its dashboard tested with simulated inputs. Physical commissioning remains open.
+**0.8.0-rc5** · One PlatformIO project for four solar gateway configurations. Each build embeds the dashboard, Wi-Fi setup, configurable NTP, MQTT, diagnostics and an OTA receiver. All four profiles compile and support [updates over normal Wi-Fi](docs/Updates.md#install-an-update) from rc5 onward. Physical commissioning remains open.
 
 [Windows and ESP32 backup](WINDOWS.md) · [Pin maps](#hardware) · [Validation](VERIFICATION.md) · [Simulated dashboard on main](https://dustpan95.github.io/Sunrail/)
 
@@ -17,13 +17,13 @@ The full builds support guarded BMS FET commands and charger switching. Current-
 
 ## Open in VS Code
 
-1. Clone the feature branch using the commands below or extract the ZIP. Open the **Sunrail** folder containing **platformio.ini**, **src**, **web** and **.vscode**. Keep a ZIP extraction separate from a Git checkout.
+1. Clone `main` using the commands below or extract the ZIP. Open the **Sunrail** folder containing **platformio.ini**, **src**, **web** and **.vscode**. Keep a ZIP extraction separate from a Git checkout.
 2. Install **PlatformIO IDE** and let it initialize. Internet access is needed for the initial toolchain and library download. The dashboard is bundled from **web/index.html** automatically.
 3. Press **Ctrl+Shift+B** and choose a profile or **all**. This task needs the Python 3 launcher on Windows. With only PlatformIO installed, select **PlatformIO → Project Tasks → the exact environment → General → Build**. Each application build generates its own OTA package. No board is needed to build.
 4. Before any upload, back up the board, remove loads and confirm the chip, flash size, environment and USB port. The [Windows backup utility](WINDOWS.md) supports classic ESP32 and ESP32-C6. Upload never makes a backup automatically.
 
 ```powershell
-git clone --branch feature/unified-platformio https://github.com/Dustpan95/Sunrail.git
+git clone --branch main https://github.com/Dustpan95/Sunrail.git
 cd Sunrail
 code .
 ```
@@ -77,12 +77,12 @@ Under **Settings → Wi-Fi addressing**, select **Static IPv4**. Enter the LAN I
 
 - Open the USB serial monitor at **115200 baud**. Capture both generated credentials privately. Join the displayed `sunrail-…` setup network and navigate to **http://192.168.4.1/**. Sign in as **admin** with the separate web password. Save your network and broker settings in the dashboard.
 - To regain maintenance access after startup, hold **BOOT** for three seconds, then release. The maintenance window lasts ten minutes. Expect a break in normal MQTT connectivity.
-- After the first installation of this release line, select **Settings → Firmware & updates** on the normal LAN dashboard for **all four profiles** running rc5 or later. Use the maintenance AP for recovery and to install rc5 on an earlier compatible build. Use **.pio/build/&lt;profile&gt;/Sunrail-&lt;profile&gt;.sru** for the running profile. Each of the four profiles has a separate ID. Use the device IP from the same trusted subnet and keep outputs off during updates. A profile change or migration from older generic builds requires a planned USB installation. See [settings and recovery](docs/Updates.md).
+- On **all four profiles** running rc5 or later, open **Settings → Firmware & updates** on the normal Wi-Fi dashboard. No BOOT press is needed. Use the maintenance AP for recovery and to install rc5 on an earlier compatible build. Use **.pio/build/&lt;profile&gt;/Sunrail-&lt;profile&gt;.sru** for the running profile. Each of the four profiles has a separate ID. Use the device IP from the same trusted subnet and keep outputs off during updates. A profile change or migration from older generic builds requires a planned USB installation. See [settings and recovery](docs/Updates.md).
 - The distribution ZIP includes **firmware/** with matching snapshots and SHA-256 checksums. First-install images at address zero overwrite settings. Never use a merged image for a routine update. The Git branch contains the sources and build tools. Rebuild to include your edits.
 
 ## Development
 
-Edit the embedded web application in **web/index.html**. Run `python tools/demo.py` to create the isolated static preview under **_site/**. The public Pages workflow follows main. It cannot issue device commands. The hosted demo may differ from this feature branch.
+Edit the embedded web application in **web/index.html**. Run `python tools/demo.py` to create the isolated static preview under **_site/**. The public Pages workflow follows main. It cannot issue device commands. The hosted demo may differ from a local development build.
 
 The [field readers](docs/FieldBench.md) and [older Bluetooth and radio experiments](docs/Heltec.md) are separate references. The four selectable builds use no BLE or Meshtastic stack. No Sparkplug dependency is required.
 
