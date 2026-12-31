@@ -1,7 +1,7 @@
 #pragma once
 #include "Acquisition.h"
 
-// A new challenge is issued only to an authenticated maintenance AP client.
+// Only authenticated local HTTP clients receive a single-use challenge.
 // It never goes into MQTT, JSON exports, persistent settings or the URL.
 struct CommandGate {
   uint32_t challenge = 0;

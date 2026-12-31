@@ -45,7 +45,7 @@ struct ChargerControl {
   }
   void cancel() {
     stop(written ? "Result unknown. Check the charger before retrying."
-                 : "Cancelled before write. Check link and maintenance window.");
+                 : "Cancelled before write. Check the link and local command session.");
   }
   uint16_t id() const {
     switch (step) {

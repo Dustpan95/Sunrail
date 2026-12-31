@@ -14,6 +14,8 @@ run() {
   "$out/$label"
 }
 run c6grant grant -DSUNRAIL_VICTRON -DSUNRAIL_C6
+run c6poll polling -DSUNRAIL_VICTRON -DSUNRAIL_C6
+run wrpoll polling -DSUNRAIL_FULL
 if command -v node >/dev/null 2>&1 && node -e 'process.exit(typeof Blob === "undefined" ? 1 : 0)'; then
   node tests/rc4ui.js
   for profile in esp32-wroom-victron esp32-wroom-full heltec-v3 esp32-c6-victron; do

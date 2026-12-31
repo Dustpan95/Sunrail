@@ -44,7 +44,9 @@ def export(profile, directory, page):
     folder.mkdir()
     initial = folder/f"FIRST-INSTALL-ONLY-{profile}.bin"
     initial.write_bytes(image)
-    shutil.copyfile(update,folder/update.name)
+    packaged = folder/update.name
+    shutil.copyfile(update,packaged)
+    print(f"OTA SHA256 {sha256(packaged.read_bytes()).hexdigest()}  {profile}/{update.name}")
     return f"{profile}   app {len(app):,} bytes   slot {slot:,}   spare {slot-len(app):,}\n"
 
 def main():

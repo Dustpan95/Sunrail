@@ -38,10 +38,11 @@ void soak(const string &basic) {
   clockMs = UINT32_MAX - 3600000u;
   Acquisition a;
   std::map<uint16_t, string> replies;
-  replies[1] = ":5000050\n";
+  replies[1] = ":574419B\n"; // application 1.74
   replies[4] = ":156A05E\n";
   for (auto r : regs)
     replies[r.id] = response(r.id, std::vector<uint8_t>(r.width, 1));
+  replies[0x0140] = response(0x0140,{0x74,0x60,0,0}); // history, panel current, BMS
   for (int i = 0x104f; i <= 0x106e; ++i)
     replies[i] = response(i, std::vector<uint8_t>(34));
   auto cells = battery(4, {13, 8, 13, 9, 13, 7, 13, 8});
@@ -132,6 +133,8 @@ int main() {
   Serial2.input(msg);
   a.tick(true);
   assert(a.samples[1].value == 259.68);
+  // Simulate an identified 30 A charger before testing a rejected PV current GET.
+  a.product=0xA056; a.firmware=0x4174; a.info=4;
   clockMs += 70;
   a.tick(true);
   Serial2.input(response(0xedbd, {}, 1));

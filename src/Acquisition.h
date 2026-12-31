@@ -2,6 +2,7 @@
 #include <Arduino.h>
 #include <ArduinoJson.h>
 #include "Registers.h"
+#include "VePolling.h"
 #ifdef SUNRAIL_C6
 #include "VeText.h"
 #endif
@@ -97,6 +98,37 @@ struct Acquisition {
   bool hadLink = false;
   uint32_t rejected = 0;
   uint16_t lastReject = 0;
+  uint8_t lastRejectFlag = 0;
+  uint32_t rejectCount[NR]{};
+  // Unknown/unsupported GETs are remembered only for this attachment.
+  // A timeout, invalid value or an empty history record never retires an ID.
+  static_assert(NR<=64 && regs[FAST].id==0x0140, "Check poll mask and capability slot");
+  uint64_t unsupported = 0;
+  uint32_t unsupportedHistory = 0;
+  uint64_t todayRequested = 0;
+  bool haveCaps = false;
+  uint32_t caps = 0;
+  sunrail::VePolling policy() const { return {product,firmware,haveCaps,caps}; }
+  uint16_t wireId(int j) const { return policy().physical(regs[j].id); }
+  void resetDiscovery() {
+    haveCaps=false; caps=0; unsupported=0; unsupportedHistory=0;
+    todayRequested=0;
+  }
+  bool pollable(int j) const {
+    if (unsupported & (1ULL<<j)) return false;
+    // Ask for capabilities before feature-dependent registers on a new link.
+    if (info<3 && !haveCaps && (j>=FAST || j==2)) return false;
+    return policy().allows(regs[j].id);
+  }
+  int registerFlag(int j) const {
+#ifdef SUNRAIL_C6
+    if (receiveOnly) return samples[j].flag;
+#endif
+    int f=samples[j].flag;
+    if (f==-1 && product && policy().version() && info>=3 &&
+        !policy().allows(regs[j].id)) return -4;
+    return f;
+  }
   uint8_t total[34] = {};
   int totalLen = 0;
 
@@ -109,7 +141,8 @@ struct Acquisition {
   bool currentHistory() const {
     return days[0].valid && uptimeMs() - historyAt < 120000;
   }
-  void refresh() {
+  void refresh(bool reprobe=false) {
+    if (reprobe) resetDiscovery();
     historyIndex = 0;
     info = 0;
     lastRefresh = millis();
@@ -120,12 +153,20 @@ struct Acquisition {
     if (!waiting)
       return;
     if (waiting == 1 && b[0] == 5 && n == 4) {
+      if (firmware && firmware!=le(b+1)) resetDiscovery();
       firmware = le(b + 1);
       waiting = 0;
       return;
     }
     if (waiting == 4 && b[0] == 1) {
-      product = wire::productId(b, n);
+      const uint16_t id=wire::productId(b,n);
+      if (product && product!=id) {
+        resetDiscovery();
+        for (auto &s:samples) s=Sample{};
+        for (auto &day:days) day.valid=false;
+        totalLen=0; historyAt=0;
+      }
+      product = id;
       waiting = 0;
       return;
     }
@@ -139,6 +180,9 @@ struct Acquisition {
     if (flag) {
       rejected++;
       lastReject = id;
+      lastRejectFlag = flag;
+      if ((flag==1 || flag==2) && id>=0x104F && id<=0x106E)
+        unsupportedHistory |= uint32_t(1)<<(id-0x104F);
     }
     if (id >= 0x1050 && id <= 0x106e) {
       Day &d = days[id - 0x1050];
@@ -174,40 +218,66 @@ struct Acquisition {
       return;
     }
     for (int j = 0; j < NR; j++)
-      if (regs[j].id == id) {
+      if (wireId(j) == id) {
         auto &s = samples[j];
+        if (flag) {
+          ++rejectCount[j];
+          // Core link and fault readings must continue to age and recover.
+          if ((flag==1 || flag==2) && (j>=FAST || j==2 || j==7 || j==8 || j==9))
+            unsupported |= 1ULL<<j;
+        }
         s.at = uptimeMs();
         s.flag = flag;
-        if (!flag && !decodeReg(regs[j], p, len, s.value))
-          s.flag = -2;
+        if (!flag) {
+          Reg reg=regs[j];
+          if (id==0xED8D || id==0xED8F) reg.scale=-reg.scale;
+          if (!decodeReg(reg,p,len,s.value)) s.flag=-2;
+          else if (id==0x0140) { caps=uint32_t(s.value); haveCaps=true; }
+        }
         break;
       }
   }
   uint16_t nextId() {
-    // Ordinary polling is read-only. Manual transactions run between polls.
-    int k = slot;
-    slot = (slot + 1) % 14;
-    if (k < FAST)
-      return regs[k].id;
-    if (k == 10 && info < 3) {
-      int i = info++;
-      return i == 0 ? 1 : i == 1 ? 4 : 0x104f;
+    // Fixed fast slots keep core telemetry fresh. Reuse an ineligible slot
+    // for an eligible slow GET without delaying the next fast measurement.
+    const int k=slot;
+    slot=(slot+1)%14;
+    if (k<FAST && pollable(k)) return wireId(k);
+    if (k==10 && info<4) {
+      const int i=info++;
+      if (!i) return 1;
+      if (i==1) return 4;
+      if (i==2 && pollable(FAST)) return 0x0140;
+      if (i==3 && policy().allows(0x104F) && !(unsupportedHistory & 1)) return 0x104F;
     }
-    if (k == 11 && historyIndex < 31)
-      return 0x1050 + historyIndex++;
-    if (k == 12 && uptimeMs() - historyAt > 30000 && historyIndex >= 31)
-      return 0x1050;
-    if (k == 13) {
-      if (veOK() && info >= 3) {
+    if (info>=3 && policy().allows(0x1050)) {
+      if (k==11) {
+        while (historyIndex<31) {
+          const int day=historyIndex++;
+          if (unsupportedHistory & (uint32_t(1)<<(day+1))) continue;
+          if (!day) todayRequested=uptimeMs();
+          return 0x1050+day;
+        }
+      }
+      if (k==12 && historyIndex>=31 && !(unsupportedHistory & 2) &&
+          uptimeMs()-todayRequested>30000) {
+        todayRequested=uptimeMs();
+        return 0x1050;
+      }
+    }
+    if (k==13) {
+      if (veOK() && info>=3) {
         if (!firmware) return 1;
         if (!product) return 4;
       }
       return 0;
     }
-    int j = slow++;
-    if (slow >= NR)
-      slow = FAST;
-    return regs[j].id;
+    for (int i=FAST;i<NR;i++) {
+      const int j=slow++;
+      if (slow>=NR) slow=FAST;
+      if (pollable(j)) return wireId(j);
+    }
+    return 0;
   }
   bool flowReading(Flow &flow) const {
     if (!fresh(3) || !fresh(4) || !bmsOK() || pack.v <= 0 ||
@@ -262,15 +332,16 @@ struct Acquisition {
     if (linked && !hadLink) refresh();
     if (!linked && hadLink) {
       product = firmware = 0;
+      resetDiscovery();
       totalLen = 0;
       for (auto &rec : days) rec.valid = false;
-      for (int i=FAST; i<NR; ++i) samples[i].flag = -1;
+      for (auto &s : samples) s=Sample{};
     }
     hadLink = linked;
     if (now - lastRefresh >= 900000) refresh();
     if (waiting && now - sent > 300) {
       for (int j = 0; j < NR; j++)
-        if (regs[j].id == waiting)
+        if (wireId(j) == waiting)
           samples[j].flag = -3;
       waiting = 0;
       ve.timeouts++;

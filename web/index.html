@@ -1455,7 +1455,8 @@
               : "—",
           ) +
           line("Flagged replies", d.rejected ?? 0) +
-          line("Last flagged ID", hex(d.last_reject)) +
+          line("Last flagged ID", d.last_reject ? hex(d.last_reject) : "—") +
+          line("Last reply flag", d.last_reject ? (d.last_reject_flag ?? "—") : "—") +
           line("History age", fmt(d.history_age_s, 0) + " s") +
           "</div></div>";
         $("#filter").oninput = (e) => {
@@ -1467,10 +1468,10 @@
       function regTable() {
         if (!$("#registers")) return;
         $("#registers").innerHTML = table(
-          ["Register", "Field", "Value", "Status", "Age (ms)"],
+          ["Register", "Field", "Value", "Status", "Age (ms)", "Flagged"],
           R.filter((r) =>
             (hex(r[0]) + " " + r[1]).toLowerCase().includes(filter),
-          ).map(([id, k, v, f, age]) => [
+          ).map(([id, k, v, f, age, flagged]) => [
             "<code>" + hex(id) + "</code>",
             esc(k),
             v == null ? "—" : +v.toFixed(4),
@@ -1478,12 +1479,14 @@
               "-1": "Waiting",
               "-2": "No value",
               "-3": "Timeout",
+              "-4": "Skipped for this device",
               0: v == null ? "Stale" : "OK",
               1: "Unknown ID",
               2: "Unsupported",
               4: "No record / range",
             }[f] || "Flag " + f,
             age ?? "—",
+            flagged ?? 0,
           ]),
         );
       }
@@ -1657,7 +1660,7 @@
           '<div class="actions"><button id="events">Event log</button><button id="journal">FRAM readings</button></div><pre style="white-space:pre-wrap;overflow-wrap:anywhere" id="eventList"></pre></div>'+
           '<details class="box mt"><summary>Configuration backup & restore</summary><p>Exports saved settings, including network names. Passwords, command keys and trust certificates are excluded. Import fills the form for review only.</p>'+
           '<div class="actions"><button id="backup">Export settings</button><label>Review backup<input type="file" id="restore" accept=".json"></label></div><p id="review"></p>'+
-          (demo?"":'<p>Install a public broker CA from the maintenance AP. This restarts the gateway. Never upload a private key.</p><input id="cert" type="file" accept=".pem,.crt"><button id="trust">Install CA</button>')+'</details>';
+          (demo?"":'<p>Install a public broker CA from your trusted LAN or recovery AP. This restarts the gateway. Never upload a private key.</p><input id="cert" type="file" accept=".pem,.crt"><button id="trust">Install CA</button>')+'</details>';
       }
       function bindTools(){
         const redraw=()=>{data=fixture(count());update();};
@@ -1716,7 +1719,7 @@
                 if(typeof value==="object"){review(old[k],value,key+".");continue;}
                 if(value===old[k])continue;
                 const el=key.startsWith("plant.")?document.getElementById("p_"+key.slice(6).replace(".","_")):f.elements[k];
-                if(!el || el.disabled || el.type==="password")continue;
+                if(!el || (el.disabled && !(key==="veWrite" && obj.config.veDuplex===true)) || el.type==="password")continue;
                 if(el.type==="checkbox" && ![0,1,true,false].includes(value))throw Error();
                 if(typeof value==="number" && !Number.isInteger(value))throw Error();
                 if(el.type==="time" && (value<0 || value>=1440))throw Error();
@@ -1734,6 +1737,7 @@
               else el.value=el.type==="time"?hhmm(value):String(value);
             }
             $("form").elements.relayMode.onchange();
+            $("form").elements.veDuplex?.onchange();
             $("form").elements.offMinute.oninput();
             $("#review").closest("details").open=true;
             $("#review").textContent="Review before saving · "+edits.map(a=>a[1]).join(", ");
@@ -1758,11 +1762,15 @@
           for(const mode of ["off","auto","hand"])
             button("Aux "+(i+1)+" · "+mode,"aux"+(i+1)+"."+mode,mode==="hand"&&!data.plant?.permit);
       }
+      function localControls(d,c) {
+        return demo || (!d.pending && !!c.challenge &&
+          (c.local === true || (c.local == null && d.maintenance && d.ap)));
+      }
       function outputUI() {
         const el = $("#outputControl");
         if (!el || flashing || chargerOnly(C.profile)) return;
         const {b,d,control:c={}} = data, r = d.relay || {};
-        const armed = demo || (d.maintenance && d.ap && !d.pending && c.challenge);
+        const armed = localControls(d,c);
         const allow = armed && !offline && !sending && !saving && !c.busy;
         plantActions(allow,issue);
         const fetOK = allow && b.ok && b.series === 4 && !b.protect && c.bms_write;
@@ -1787,7 +1795,7 @@
         };
         }
         el.innerHTML = ('<div class="box mt"><div class="row"><h2>Battery switches</h2>' +
-          tag(demo ? "Simulation" : fetOK ? "Maintenance" : "Locked", !fetOK) + '</div>' +
+          tag(demo ? "Simulation" : fetOK ? (d.ap ? "Recovery AP" : "LAN") : "Locked", !fetOK) + '</div>' +
           line("JBD identity", esc(b.model || "Awaiting identification")) +
           line("Charge FET",fetLabel(1)) + line("Discharge FET",fetLabel(2)) +
           '<div class="actions"><button id="chargeFet"></button><button id="dischargeFet"></button></div>' +
@@ -1897,7 +1905,7 @@
           return;
         }
         const known = v.ok && [1, 4].includes(v.mode);
-        const armed = demo || (d.maintenance && d.ap && !d.pending && !!c.challenge);
+        const armed = localControls(d,c);
         const enabled = known && v.mode === 1;
         const link = !offline && v.ok;
         const batteryOK = !d.bms_enabled || (bmsReady(data.b) && c.battery_ok);
@@ -1907,11 +1915,12 @@
           : demo ? "Simulation only. Changes stay in this tab."
           : c.busy || sending ? "Waiting for the charger. Do not repeat the command."
           : link && !identified ? "Read only. Check the product ID and firmware in Diagnostics. Switching requires a supported SmartSolar running 1.44 or later."
-          : !d.maintenance ? "Locked. After startup hold BOOT for 3 seconds, release and join the maintenance AP at 192.168.4.1."
-          : !armed ? "Locked. Wait for refresh on the maintenance AP."
-          : "Maintenance open. Switching off stops solar charging and can drain the battery.";
+          : d.pending ? "Waiting for boot confirmation."
+          : d.ap && !d.maintenance ? "Setup only. Connect to the gateway on its normal LAN to control equipment."
+          : !armed ? "Waiting for the gateway to authorize a local command."
+          : "Switching off stops solar charging and can drain the battery.";
         wrap.innerHTML = '<div class="row"><h2>Solar charger</h2>' +
-          tag(demo ? "Simulation" : armed ? "Maintenance" : "Locked", !armed) + '</div>' +
+          tag(demo ? "Simulation" : armed ? (d.ap ? "Recovery AP" : "LAN") : "Locked", !armed) + '</div>' +
           line("Charger switch", known ? enabled ? "Enabled" : "Disabled" : "Unknown") +
           line("Charging stage", link ? stages[v.stage] || "Unknown" : "No data") +
           line("Output current", link && v.out_a != null ? fmt(v.out_a, 1) + " A" : "—") +
@@ -2216,7 +2225,7 @@
         view.innerHTML='<div class="box"><h2>Heltec V3 · Read-only</h2>'+
           '<p>VE.Direct HEX uses GPIO 4 RX and GPIO 5 TX. Use an isolated 5 V to 3.3 V interface. Keep the battery UART disconnected. Equipment commands, outputs and OTA are unavailable.</p></div>'+
           '<form class="mt"><div class="box"><h2>JBD Bluetooth</h2>'+
-          '<p>Join the setup AP and close the phone app before scanning. Select only your own module. To change modules, disable polling and save first.</p>'+
+          '<p>Close the phone app before scanning. Select only your own module. To change modules, disable polling and save first.</p>'+
           '<div class="actions"><button id="findBms" type="button">Scan for BMS</button><select id="bmsList" aria-label="Nearby BMS modules" hidden></select></div><div class="inputs">'+
           field("Bluetooth address","bleMac",17)+
           '<label>Address type<select name="bleType"><option value="0">Public</option><option value="1">Random</option></select></label>'+
@@ -2237,7 +2246,7 @@
           try { localStorage.setItem("sunrail.units",units); } catch {}
         };
         $("#discover").onclick=networks;
-        $("#findBms").disabled=C.bms || !data.d.ap;
+        $("#findBms").disabled=C.bms || !!data.d.pending;
         $("#findBms").onclick=()=>findBms(f);
         $("#cancel").onclick=settings;
         f.onsubmit=async e=>{
@@ -2350,7 +2359,7 @@
         if(C.heltec && !C.wired && !demo) return heltecSettings(field,
           stationFields.replace("MQTT TLS is optional. ",""),energyFields);
         view.innerHTML =
-          (C.wired?'<div class="box"><h2>Heltec V3 · Wired</h2><p>VE.Direct on 4/5 and JBD on 6/7. Open the maintenance AP for local equipment commands and firmware updates.</p></div>':"") +
+          (C.wired?'<div class="box"><h2>Heltec V3 · Wired</h2><p>VE.Direct on 4/5 and JBD on 6/7. Use your normal Wi-Fi connection for equipment commands and firmware updates.</p></div>':"") +
           '<div id="chargerControl" class="box"></div>' +
           '<div class="box mt"><h2>Maximum charge current</h2><p id="actualLimit"></p>' +
           '<div class="actions"><label>New limit · A<input id="amps" type="number" min="1" max="'+(C.limitCap || 0)+'" placeholder="Whole amps"></label>' +
@@ -2379,7 +2388,7 @@
           '<label>Restart<input required name="onMinute" type="time" value="'+hhmm(C.onMinute)+'"></label>' +
           field("Minimum restart SOC · %","restartSoc",100,"number") +
           '</div><p id="savingEstimate"></p><p>After saving, energize the relay manually to arm. A restart requires prior scheduled shutdown, synced time and healthy discharge. Manual OFF or reboot cancels it.</p><div>' +
-          '</div></div><div class="box mt"><h2>Command permissions</h2><p class="mt">Open the maintenance AP to enable outputs or change command destinations.'+(chargerOnly(C.profile)?"":" BMS control requires a matching four-cell SP04S020.")+' MQTT requests use HMAC-SHA256.</p><div class="inputs">' +
+          '</div></div><div class="box mt"><h2>Command permissions</h2><p class="mt">Configure outputs and destinations here using the existing admin login on your trusted LAN.'+(chargerOnly(C.profile)?"":" BMS control requires a matching four-cell SP04S020.")+' MQTT requests use HMAC-SHA256.</p><div class="inputs">' +
           (field("Allow BMS switching · local and signed MQTT", "bmsWrite",0,"checkbox")) +
           field("Accept signed MQTT commands", "remote",0,"checkbox") +
           (field("Victron write ceiling · A (0 locks limit changes)","limitCap",30,"number",0) +
@@ -2409,7 +2418,7 @@
           if(h)h.insertAdjacentHTML("beforeend",'<p>Heater permissive · GPIO13. An open switch blocks heat. Close to GND to permit Auto.</p>');
         }
         if(chargerOnly(C.profile)){
-          $("#chargerControl").insertAdjacentHTML("beforebegin",'<div class="box"><h2>'+(C.profile==="esp32-c6-victron"?"ESP32-C6":"ESP32-WROOM")+' · Victron only</h2><p>Only the charger UART is active. Switching the charger requires a two-way link and separate permission. Charge current limits require a full build and live BMS.</p></div>');
+          $("#chargerControl").insertAdjacentHTML("beforebegin",'<div class="box"><h2>'+(C.profile==="esp32-c6-victron"?"ESP32-C6":"ESP32-WROOM")+' · Victron only</h2><p>Only the charger UART is active. Local switching requires a two-way link and a supported charger. MQTT permission is separate. Charge current limits require a full build and live BMS.</p></div>');
           $("#outputControl").hidden=true;
           $("#p_tls").closest("details").querySelector("summary").textContent="Broker security";
           $("#p_tls").closest("details").querySelector("p").textContent="MQTT TLS requires a trusted CA and a valid clock.";
@@ -2764,8 +2773,8 @@
             bms_enabled: mock.bms,
             ve: { frames: 60631 + index, bad: 0, timeouts: 0, age_ms: 54 },
             jbd: { frames: 9876, bad: 0, timeouts: 0, age_ms: 312 },
-            rejected: 2,
-            last_reject: 517,
+            rejected: 0,
+            last_reject: 0,
             fw: 372,
             pid: 41046,
             history_age_s: 12,

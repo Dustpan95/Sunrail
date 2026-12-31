@@ -97,9 +97,12 @@ bool rtcSeeded() {
   return hardware.rtcSeed;
 #endif
 }
+bool stationOnline() {
+  return stationReady && !maintenance && !ap && WiFi.isConnected();
+}
 bool lanUpdateMode() {
 #if !defined(SUNRAIL_HELTEC) || defined(SUNRAIL_WIRED)
-  return stationReady && !maintenance && !ap && WiFi.isConnected();
+  return stationOnline();
 #else
   return false;
 #endif
@@ -115,12 +118,27 @@ bool canUpload() {
 bool setupClient() { return ap && http.client().localIP() == WiFi.softAPIP(); }
 
 CommandGate gate;
-bool commandWindow() {
+// Re-check the transport throughout an asynchronous write. The HTTP socket
+// normally closes after the 202 response, before the UART readback arrives.
+enum class WebRoute { Closed, Station, Recovery };
+WebRoute writingOn = WebRoute::Closed;
+bool webBusy() {
+  return ota.pending || ota.receiving || ota.ready || rebootAt;
+}
+WebRoute commandRoute() {
 #if defined(SUNRAIL_HELTEC) && !defined(SUNRAIL_WIRED)
-  return false;
+  return WebRoute::Closed;
+#else
+  if (!webBusy()) {
+    if (stationOnline()) return WebRoute::Station;
+    if (ap && sunrail::openWindow(maintenance, millis(), openedAt))
+      return WebRoute::Recovery;
+  }
+  return WebRoute::Closed;
 #endif
-  return ap && sunrail::openWindow(maintenance, millis(), openedAt) &&
-         !ota.pending && !ota.receiving && !ota.ready && !rebootAt;
+}
+bool webWriteActive() {
+  return writingOn != WebRoute::Closed && commandRoute() == writingOn;
 }
 QueueHandle_t queueOut = nullptr, queueIn = nullptr, replies = nullptr;
 std::atomic<bool> connected{false};
@@ -283,6 +301,7 @@ void diag(JsonObject o) {
   bus.jbd.report(o.createNestedObject("jbd"));
   o["rejected"] = bus.rejected;
   o["last_reject"] = bus.lastReject;
+  o["last_reject_flag"] = bus.lastRejectFlag;
   o["pid"] = bus.product;
   o["fw"] = bus.firmware & 0x3fff;
   if (bus.historyAt)
@@ -334,10 +353,35 @@ void publishTick() {
   }
 
 }
+// A native API client may omit Origin. A browser-supplied Origin must match
+// this device. LAN OTA keeps its stricter mandatory Origin check.
+bool stationClient(bool requireOrigin) {
+  if (!stationOnline()) return false;
+  IPAddress addr=WiFi.localIP();
+  if (http.client().localIP()!=addr ||
+      !sunrail::LanGrant::neighbor(uint32_t(addr),uint32_t(http.client().remoteIP()),
+                                   uint32_t(WiFi.subnetMask()))) return false;
+  String host=http.hostHeader();
+  host.toLowerCase();
+  if (host.endsWith(":80")) host.remove(host.length()-3);
+  if (host!=addr.toString() && host!=node+".local" && host!=node) return false;
+  String origin=http.header("Origin");
+  return (!requireOrigin && !origin.length()) || origin==String("http://")+host;
+}
+bool localOrigin() { return lanUpdateMode() && stationClient(true); }
+// Called only after auth() has checked login, interface and request headers.
+bool commandClient() {
+  const auto route=commandRoute();
+  return route==WebRoute::Station || (route==WebRoute::Recovery && setupClient());
+}
 bool auth(bool post = false) {
   http.sendHeader("Cache-Control", "no-store");
   http.sendHeader("X-Frame-Options", "DENY");
   http.sendHeader("X-Content-Type-Options", "nosniff");
+  if (!setupClient() && !stationClient(false)) {
+    http.send(403, "text/plain", "Use the device address on the same local subnet.");
+    return false;
+  }
   if (!http.authenticate("admin", cfg.admin)) {
     http.requestAuthentication();
     return false;
@@ -360,18 +404,6 @@ void respond(JsonDocument &d) {
 }
 sunrail::LanGrant grant;
 bool lanUpload=false;
-bool localOrigin(){
-  if(!lanUpdateMode()) return false;
-  IPAddress addr=WiFi.localIP();
-  if(http.client().localIP()!=addr ||
-     !sunrail::LanGrant::neighbor(uint32_t(addr),uint32_t(http.client().remoteIP()),
-                                  uint32_t(WiFi.subnetMask()))) return false;
-  String host=http.hostHeader();
-  host.toLowerCase();
-  if(host.endsWith(":80"))host.remove(host.length()-3);
-  if(host!=addr.toString() && host!=node+".local" && host!=node) return false;
-  return http.header("Origin")==String("http://")+host;
-}
 void prepareUpload(){
   if(!auth(true))return;
   if(!canUpload() || !localOrigin() || ota.receiving || ota.ready) {
@@ -512,7 +544,7 @@ void setupWeb() {
 #if defined(SUNRAIL_HELTEC) && !defined(SUNRAIL_WIRED)
   http.on("/api/ble",HTTP_POST,[]{
     if(!auth(true))return;
-    if(!setupClient()) {http.send(403,"text/plain","Use the setup AP for Bluetooth discovery.");return;}
+    if(webBusy()) {http.send(409,"text/plain","Wait for startup or update completion.");return;}
     if(cfg.bms) {http.send(409,"text/plain","Disable polling and save before scanning.");return;}
     heltec::discover(http, http.arg("plain")=="{\"start\":true}");
   });
@@ -521,7 +553,7 @@ void setupWeb() {
 #else
   http.addHandler(new UpdateHandler());
 #endif
-  http.on("/api/scan", HTTP_POST, scan);
+  http.on("/api/scan", HTTP_POST, scan); // Existing authenticated Wi-Fi scan on either interface.
   http.on("/api/events",HTTP_GET,[]{
     if(!auth())return;
     DynamicJsonDocument d(6144);
@@ -542,8 +574,8 @@ void setupWeb() {
 #if !defined(SUNRAIL_HELTEC) || defined(SUNRAIL_WIRED)
   http.on("/api/ca",HTTP_POST,[]{
     if(!auth(true))return;
-    if(!commandWindow() || !setupClient() || bus.writing()){
-      http.send(403,"text/plain","Use maintenance AP.");return;
+    if(!commandClient() || bus.writing()){
+      http.send(403,"text/plain","Install the CA on the LAN or recovery AP when idle.");return;
     }
     if(!trust.store(http.arg("plain"))){
       http.send(400,"text/plain","Expected one CA certificate in PEM, up to 3000 bytes.");return;
@@ -553,13 +585,13 @@ void setupWeb() {
   });
   http.on("/api/output", HTTP_POST, [] {
     if (!auth(true)) return;
-    if (!commandWindow() || !setupClient()) {
-      http.send(403,"text/plain","Use the maintenance AP.");
+    if (!commandClient()) {
+      http.send(403,"text/plain","Controls require an idle gateway on the LAN or recovery AP.");
       return;
     }
     StaticJsonDocument<256> doc;
     String body = http.arg("plain");
-    if (http.header("Content-Type")!="application/json" || body.length()>100 ||
+    if (bus.writing() || http.header("Content-Type")!="application/json" || body.length()>100 ||
         deserializeJson(doc,body) || !doc.is<JsonObject>() || doc.size()!=2 ||
         !Remote::textField(doc["op"],24) || !doc["challenge"].is<uint32_t>() ||
         !gate.current() || doc["challenge"].as<uint32_t>()!=gate.challenge) {
@@ -569,6 +601,7 @@ void setupWeb() {
     const char *op=doc["op"];
     gate.challenge=0;
     Outcome r = dispatch(op,cfg,bus,relay,false);
+    if (r==Outcome::Accepted) writingOn=commandRoute();
     if(r==Outcome::Accepted || r==Outcome::Output)relay.recordCommand(op,false);
     if(r==Outcome::PlantCommand)http.send(200,"text/plain","Request recorded. Check interlocks and live status.");
     else if (r==Outcome::Accepted) http.send(202,"text/plain","Checking device. Wait for readback.");
@@ -579,11 +612,12 @@ void setupWeb() {
     if (!auth(true)) return;
     const String body = http.arg("plain");
     const int result = http.header("Content-Type") != "application/json" ? 400 :
-        gate.submit(bus, commandWindow() && !bus.fet.busy() && setupClient(), cfg.bms,
+        gate.submit(bus, commandClient() && !bus.fet.busy(), cfg.bms,
                     body.c_str(), body.length());
+    if(result==202) writingOn=commandRoute();
     if(result==202)relay.recordCommand(bus.control.enable?"victron.enable":"victron.disable",false);
     const char *message = "Expected enable and challenge.";
-    if (result == 403) message = "Use the physically opened maintenance AP.";
+    if (result == 403) message = "Controls require an idle gateway on the LAN or recovery AP.";
     if (result == 409) message = "Check live links, battery permission and command status. Wait for refresh.";
     if (result == 202) message = "Request accepted. Wait for charger readback.";
     http.send(result, "text/plain", message);
@@ -592,7 +626,7 @@ void setupWeb() {
   http.on("/api/restart", HTTP_POST, [] {
     if (!auth(true))
       return;
-    if (ota.pending || bus.writing()) {
+    if (webBusy() || bus.writing()) {
       http.send(409, "text/plain", "Waiting for boot confirmation or command completion.");
       return;
     }
@@ -633,7 +667,8 @@ void setupWeb() {
     c["bms_status"] = bus.fet.status;
     c["bms_write"] = cfg.bmsWrite;
     c["battery_ok"] = bus.chargeAllowed(cfg.bms);
-    if (commandWindow() && !bus.writing() && setupClient()
+    c["local"] = commandClient();
+    if (commandClient() && !bus.writing()
 #ifdef SUNRAIL_C6
         && !bus.receiveOnly
 #endif
@@ -650,17 +685,18 @@ void setupWeb() {
     auto rows = d.to<JsonArray>();
     for (int j = 0; j < NR; j++) {
       auto a = rows.createNestedArray();
-      a.add(regs[j].id);
+      a.add(bus.wireId(j));
       a.add(regs[j].key);
       if (bus.fresh(j))
         a.add(bus.samples[j].value);
       else
         a.add(nullptr);
-      a.add(bus.samples[j].flag);
+      a.add(bus.registerFlag(j));
       if (bus.samples[j].at)
         a.add(uptimeMs() - bus.samples[j].at);
       else
         a.add(nullptr);
+      a.add(bus.rejectCount[j]);
     }
     respond(d);
   });
@@ -685,7 +721,7 @@ void setupWeb() {
   http.on("/api/config", HTTP_POST, [] {
     if (!auth(true))
       return;
-    if (ota.pending || rebootAt || bus.writing()) {
+    if (webBusy() || bus.writing()) {
       http.send(409, "text/plain", "Wait for boot confirmation or command completion.");
       return;
     }
@@ -709,13 +745,8 @@ void setupWeb() {
     if(next.plant.tls && !*trust.pem){
       http.send(400,"text/plain","Install a broker CA certificate first.");return;
     }
-#if defined(SUNRAIL_HELTEC) && !defined(SUNRAIL_WIRED)
-    if ((next.bms!=cfg.bms || strcmp(next.bleMac,cfg.bleMac) || next.bleType!=cfg.bleType) && !setupClient()) {
-      http.send(403,"text/plain","Change the battery link on the setup AP.");return;
-    }
-#endif
-    if (next.outputsChanged(cfg) && !(commandWindow() && setupClient())) {
-      http.send(403,"text/plain","Open the maintenance AP with BOOT before enabling controls or changing their wiring or destination.");
+    if (next.outputsChanged(cfg) && !commandClient()) {
+      http.send(403,"text/plain","Change control settings from the local LAN or recovery AP.");
       return;
     }
     // Never forward a saved password to a different network or broker.
@@ -733,7 +764,7 @@ void setupWeb() {
     releaseAccessories();
     if (next.lan.fixed())
       http.send(200,"text/plain",String("Saved. After restart, open http://")+next.lan.ip+"/ on your LAN.");
-    else http.send(200, "text/plain", "Saved. Rebooting. Check USB for the new IP.");
+    else http.send(200, "text/plain", "Saved. Rebooting. Check the DHCP lease or use the gateway .local name.");
     rebootAt = millis();
   });
   http.on("/api/rescan", HTTP_POST, [] {
@@ -742,7 +773,7 @@ void setupWeb() {
 #ifdef SUNRAIL_C6
     if(bus.receiveOnly){http.send(409,"text/plain","History requests require RX & TX.");return;}
 #endif
-    bus.refresh();
+    bus.refresh(true);
     bus.identifyBms = cfg.bms;
     http.send(200, "text/plain",
               "Reading product, firmware and daily records.");
@@ -773,6 +804,7 @@ void button() {
   if (!held && millis() - pressed >= 3000 && !ota.pending) {
     held = true;
     maintenance = true;
+    writingOn = WebRoute::Closed;
     openedAt = millis();
     gate.challenge = 0;
     WiFi.setAutoReconnect(false);
@@ -809,8 +841,11 @@ void network() {
   }
   const auto action = wifi.step(millis(), stationReady, WiFi.isConnected(), ap,
                                 maintenance);
-  if (action.lost)
+  if (action.lost) {
+    gate.challenge = 0;
+    writingOn = WebRoute::Closed;
     MDNS.end();
+  }
   if (action.startAP)
     fallback();
   if (action.stopAP && WiFi.mode(WIFI_STA)) {
@@ -963,7 +998,8 @@ void loop() {
   air::publish(bus);
 #endif
   bool chargerBusy=bus.control.busy(),fetBusy=bus.fet.busy();
-  bus.tick(cfg.bms, remote.pending ? (mqttWindow() && remote.session==sessions.load()) : commandWindow());
+  bus.tick(cfg.bms, remote.pending ? (mqttWindow() && remote.session==sessions.load()) : webWriteActive());
+  if (!bus.writing()) writingOn=WebRoute::Closed;
   if(chargerBusy && !bus.control.busy())relay.log(bus.control.status,bus.control.verified);
   if(fetBusy && !bus.fet.busy())relay.log(bus.fet.status,bus.fet.verified);
   network();
