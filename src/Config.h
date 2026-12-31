@@ -19,8 +19,38 @@ inline Stream &localConsole() {
 inline decltype(Serial) &localConsole() { return Serial; }
 #endif
 #include "IntegrationConfig.h"
+#ifdef SUNRAIL_MESH
+#include "heltec/MeshPolicy.h"
+#endif
 struct Config : integrations::Options {
   PlantConfig plant;
+#ifdef SUNRAIL_MESH
+  bool meshEnabled=false;
+  int meshSlot=0;
+  char meshKey[65]={};
+  bool meshChannel(air::Channel &out)const{
+    char line[84];
+    snprintf(line,sizeof line,"MESH-US %d %s",meshSlot,meshKey);
+    return out.parse(line);
+  }
+  bool readMesh(JsonObject o,bool loading){
+    for(auto k:{"meshEnabled","meshConfirm","forgetMeshKey"})
+      if(o.containsKey(k)&&!o[k].is<bool>())return false;
+    if(o.containsKey("meshSlot")&&!o["meshSlot"].is<int>())return false;
+    int slot=o["meshSlot"]|meshSlot;
+    bool enable=o["meshEnabled"]|meshEnabled;
+    char key[65]={};
+    if(slot<0||slot>104||!text(o,"meshKey",key))return false;
+    bool forget=o["forgetMeshKey"]==true;
+    if(forget&&(enable||*key))return false;
+    if(enable&&!loading&&(!meshEnabled||slot!=meshSlot||*key)&&o["meshConfirm"]!=true)return false;
+    if(forget)meshKey[0]=0;
+    if(*key)memcpy(meshKey,key,sizeof key);
+    meshSlot=slot;meshEnabled=enable;
+    air::Channel ch;
+    return (!meshEnabled&&!*meshKey)||meshChannel(ch);
+  }
+#endif
   sunrail::StationIPv4 lan;
   char name[33] = "Solar station", ssid[33] = "", wifiKey[64] = "",
        host[81] = "", user[65] = "", secret[97] = "", topic[81] = "solar",
@@ -67,6 +97,9 @@ struct Config : integrations::Options {
   char commandKey[65] = {};
   bool outputsChanged(const Config &old) const {
     // A gateway or resolver change can redirect an enabled broker connection.
+#ifdef SUNRAIL_MESH
+    if(meshEnabled!=old.meshEnabled||meshSlot!=old.meshSlot||strcmp(meshKey,old.meshKey))return true;
+#endif
     return haDiscovery!=old.haDiscovery || radios() || old.radios() ||
       ((remote || plant.tls || schedule || plant.outputs() || plant.modbus) && !lan.same(old.lan)) ||
       !plant.same(old.plant) ||
@@ -90,6 +123,13 @@ struct Config : integrations::Options {
   }
   void write(JsonObject o, bool privateFields = false) const {
     writeOptions(o,privateFields);
+#ifdef SUNRAIL_MESH
+    if(!privateFields||meshEnabled||meshSlot||*meshKey){
+      o["meshEnabled"]=meshEnabled;o["meshSlot"]=meshSlot;
+      if(privateFields)o["meshKey"]=meshKey;
+      else {o["meshKeySet"]=bool(*meshKey);o["meshBuild"]="sunrail-sx1262-v1";}
+    }
+#endif
     if (!privateFields || !plant.same(PlantConfig{}))
       plant.write(o.createNestedObject("plant"));
     if(!privateFields) o["profile"]=sunrail::Profile;
@@ -179,6 +219,14 @@ struct Config : integrations::Options {
         !field(o, "apKey", apKey, true) || !field(o, "admin", admin, true) ||
         !field(o, "secret", secret, true))
       return false;
+#ifdef SUNRAIL_MESH
+    if(!readMesh(o,loading)){
+      if(networkError)*networkError="Check Meshtastic slot, key and antenna confirmation.";
+      return false;
+    }
+#else
+    if(o.containsKey("meshEnabled")||o.containsKey("meshKey")||o.containsKey("meshSlot"))return false;
+#endif
     if(!readOptions(o,loading,host)){
       if(networkError)*networkError="Check integration mode, broker, BLE addresses and Instant Readout key.";
       return false;

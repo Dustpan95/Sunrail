@@ -294,7 +294,9 @@ void diag(JsonObject o) {
 #endif
 #ifdef SUNRAIL_MESH
   o["mesh"]=air::status();
-  o["mesh_queued"]=air::accepted.load();
+  o["mesh_sent"]=air::accepted.load();
+  o["mesh_skipped"]=air::skipped.load();
+  if(air::accepted.load())o["mesh_age_s"]=uint32_t(millis()-air::lastSent.load())/1000;
   o["mesh_refused"]=air::refused.load();
 #endif
 #endif
@@ -1086,15 +1088,6 @@ void loop() {
   while (console.available()) {
     char c = console.read();
     if (c == '\r' || c == '\n') {
-#ifdef SUNRAIL_MESH
-      if (!tooLong && input.startsWith("MESH-")) {
-        if(air::provision(input.c_str())){
-          localConsole().println("Radio settings stored. Restarting.");
-          delay(100);
-          restartGateway();
-        }else localConsole().println("Invalid radio settings or storage failure.");
-      }
-#endif
       if (!tooLong && input == "RESET-LOGIN") {
         if (ota.pending || rebootAt || bus.writing())
           localConsole().println("Wait for boot confirmation or restart.");
@@ -1132,9 +1125,9 @@ void loop() {
   static bool radioStarted=false;
   if(!radioStarted && hardware.initialized && !ota.pending){
     radioStarted=true;
-    air::start();
+    air::start(cfg);
   }
-  air::publish(bus);
+  air::publish(bus,webBusy()||maintenance||ap||bus.writing());
 #endif
   bool chargerBusy=bus.control.busy(),fetBusy=bus.fet.busy();
   bool editing=bus.editor.busy();
