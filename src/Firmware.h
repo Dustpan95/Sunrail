@@ -1,12 +1,28 @@
 #pragma once
 #include "UpdatePolicy.h"
 #include <esp_ota_ops.h>
+#if defined(ESP_IDF_VERSION_MAJOR) && ESP_IDF_VERSION_MAJOR >= 6
+#include <psa/crypto.h>
+namespace sunrail {
+using Hash=psa_hash_operation_t;
+inline void shaFree(Hash *h){psa_hash_abort(h);}
+inline void shaInit(Hash *h){*h=psa_hash_operation_init();}
+inline int shaStart(Hash *h,int){return psa_hash_setup(h,PSA_ALG_SHA_256);}
+inline int shaUpdate(Hash *h,const uint8_t *p,size_t n){return psa_hash_update(h,p,n);}
+inline int shaFinish(Hash *h,uint8_t *p){
+  size_t n=0;return psa_hash_finish(h,p,32,&n)==PSA_SUCCESS && n==32 ? 0 : -1;
+}
+}
+#else
 #include <mbedtls/sha256.h>
 #ifdef ARDUINO_ARCH_ESP32
 #include <mbedtls/version.h>
 #endif
 
 namespace sunrail {
+using Hash=mbedtls_sha256_context;
+constexpr auto shaFree=mbedtls_sha256_free;
+constexpr auto shaInit=mbedtls_sha256_init;
 #if defined(MBEDTLS_VERSION_MAJOR) && MBEDTLS_VERSION_MAJOR >= 3
 constexpr auto shaStart = mbedtls_sha256_starts;
 constexpr auto shaUpdate = mbedtls_sha256_update;
@@ -18,13 +34,15 @@ constexpr auto shaFinish = mbedtls_sha256_finish_ret;
 #endif
 }
 
+#endif
+
 // Override Arduino's immediate confirmation. On rollback-capable bootloaders,
 // let the new app reach a working network and service loop first.
 extern "C" bool verifyRollbackLater() { return true; }
 struct Firmware {
   const esp_partition_t *slot = nullptr;
   esp_ota_handle_t handle = 0;
-  mbedtls_sha256_context sha{};
+  sunrail::Hash sha{};
   sunrail::Envelope image;
   const char *error = "Choose a Sunrail .sru file.";
   bool active = false, ready = false, pending = false;
@@ -49,7 +67,7 @@ struct Firmware {
   void abort(const char *why) {
     if (active)
       esp_ota_abort(handle);
-    mbedtls_sha256_free(&sha);
+    sunrail::shaFree(&sha);
     receiving = ready = active = false;
     buffered = 0;
     error = why;
@@ -106,7 +124,7 @@ struct Firmware {
         return;
       }
       active = true;
-      mbedtls_sha256_init(&sha);
+      sunrail::shaInit(&sha);
       if (sunrail::shaStart(&sha, 0) != 0) {
         abort("Digest init failed.");
         return;
@@ -133,7 +151,7 @@ struct Firmware {
       abort("Truncated package or digest mismatch.");
       return;
     }
-    mbedtls_sha256_free(&sha);
+    sunrail::shaFree(&sha);
     active = false;
     if (esp_ota_end(handle) != ESP_OK) {
       abort("ESP image validation failed.");

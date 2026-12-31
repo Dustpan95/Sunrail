@@ -18,7 +18,8 @@ inline Stream &localConsole() {
 #else
 inline decltype(Serial) &localConsole() { return Serial; }
 #endif
-struct Config {
+#include "IntegrationConfig.h"
+struct Config : integrations::Options {
   PlantConfig plant;
   sunrail::StationIPv4 lan;
   char name[33] = "Solar station", ssid[33] = "", wifiKey[64] = "",
@@ -66,7 +67,8 @@ struct Config {
   char commandKey[65] = {};
   bool outputsChanged(const Config &old) const {
     // A gateway or resolver change can redirect an enabled broker connection.
-    return ((remote || plant.tls || schedule || plant.outputs() || plant.modbus) && !lan.same(old.lan)) ||
+    return haDiscovery!=old.haDiscovery || radios() || old.radios() ||
+      ((remote || plant.tls || schedule || plant.outputs() || plant.modbus) && !lan.same(old.lan)) ||
       !plant.same(old.plant) ||
       ((plant.outputs() || plant.modbus || plant.tls || plant.shed || plant.feedback) &&
        (bms!=old.bms || brx!=old.brx || btx!=old.btx || vrx!=old.vrx || vtx!=old.vtx ||
@@ -87,6 +89,7 @@ struct Config {
           vrx!=old.vrx || vtx!=old.vtx || brx!=old.brx || btx!=old.btx));
   }
   void write(JsonObject o, bool privateFields = false) const {
+    writeOptions(o,privateFields);
     if (!privateFields || !plant.same(PlantConfig{}))
       plant.write(o.createNestedObject("plant"));
     if(!privateFields) o["profile"]=sunrail::Profile;
@@ -164,7 +167,7 @@ struct Config {
       strlcpy(out, s, N);
     return true;
   }
-  bool read(JsonObject o, const char **networkError=nullptr) {
+  bool read(JsonObject o, const char **networkError=nullptr,bool loading=false) {
     auto error=lan.read(o);
     if (networkError) *networkError=error;
     if (error) return false;
@@ -176,6 +179,10 @@ struct Config {
         !field(o, "apKey", apKey, true) || !field(o, "admin", admin, true) ||
         !field(o, "secret", secret, true))
       return false;
+    if(!readOptions(o,loading,host)){
+      if(networkError)*networkError="Check integration mode, broker, BLE addresses and Instant Readout key.";
+      return false;
+    }
     if (lan.fixed() && !*ssid) {
       if (networkError) *networkError="Set a Wi-Fi SSID for Static IPv4.";
       return false;
@@ -431,7 +438,7 @@ struct Config {
       doc["limitCap"]=doc["soloCap"].as<int>();
     }
 #endif
-    if (!next.read(doc.as<JsonObject>()))return false;
+    if (!next.read(doc.as<JsonObject>(),nullptr,true))return false;
     if (!*next.apKey) {
       // Migrate pre-0.2 configurations only outside a trial boot.
       if (pending)

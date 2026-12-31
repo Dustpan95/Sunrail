@@ -9,13 +9,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        mode: [zigbee, matter, ble]
+        mode: [zigbee, matter, ble, heltec, wroom]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - run: pip install platformio==6.2.0
       - run: |
-          sed -i "s|^platform = https.*|platform = https://github.com/pioarduino/platform-espressif32/releases/download/61.04.00/platform-espressif32.zip|" platformio.ini
+          profile=esp32-c6-victron
           case ${{ matrix.mode }} in
             zigbee) echo '#include <Zigbee.h>
           ZigbeeElectricalMeasurement meter(1);
@@ -23,16 +23,16 @@ jobs:
             matter) echo '#include <Matter.h>
           MatterContactSensor sensor;
           void check(){ Matter.selectNetwork(MATTER_NETWORK_WIFI);sensor.begin(); Matter.begin(); }' ;;
-            ble) echo '#include <BLEDevice.h>
-          void check(){ BLEDevice::init("");BLEDevice::getScan()->start(1);BLEDevice::createClient(); }' ;;
+            ble|heltec|wroom)
+              if [ "${{ matrix.mode }}" = heltec ]; then profile=heltec-v3; fi
+              if [ "${{ matrix.mode }}" = wroom ]; then profile=esp32-wroom-victron; fi
+              sed -i '/^lib_deps =/a\    h2zero/NimBLE-Arduino@2.6.1' platformio.ini
+              echo '#include "BleSensors.h"
+          void check(){ blemon::start(cfg); }' ;;
           esac > src/Probe.h
+          if [[ "${{ matrix.mode }}" =~ zigbee|matter ]]; then
+            sed -i 's|^platform = https.*|platform = https://github.com/pioarduino/platform-espressif32/releases/download/61.04.00/platform-espressif32.zip|' platformio.ini
+          fi
           sed -i '/^void setup() {/i #include "Probe.h"' src/main.cpp
           sed -i '/^void setup() {/a\  check();' src/main.cpp
-          pio run -e esp32-c6-victron
-      - if: always() && matrix.mode == 'zigbee'
-        uses: actions/upload-artifact@v4
-        with:
-          name: ArduinoJson-src
-          path: .pio/libdeps/esp32-c6-victron/ArduinoJson/src
-          include-hidden-files: true
-          retention-days: 1
+          pio run -e "$profile"

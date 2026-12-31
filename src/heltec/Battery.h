@@ -27,6 +27,7 @@ struct Snapshot {
 };
 struct Receiver {
   wire::Jbd parser;
+  bool fourOnly=true;
   Snapshot sample;
   uint8_t expected=0;
   uint64_t asked=0;
@@ -48,8 +49,8 @@ struct Receiver {
       const auto *b=parser.bytes;
       wire::Pack temp=sample.pack;
       if(result<0 || b[1]!=expected || !temp.parse(expected,b+4,b[3]) ||
-         (expected==3 && (temp.series!=4 || !temp.v || temp.fets>3)) ||
-         (expected==4 && temp.count!=4)){
+         (expected==3 && ((fourOnly ? temp.series!=4 : temp.series<1 || temp.series>32) || !temp.v || temp.fets>3)) ||
+         (expected==4 && temp.count!=(fourOnly ? 4 : sample.pack.series))){
         ++sample.bad;
         continue;
       }

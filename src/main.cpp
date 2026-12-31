@@ -15,6 +15,7 @@
 #include <sys/time.h>
 #include <time.h>
 #include "Telemetry.h"
+#include "Discovery.h"
 #include "Dashboard.h"
 #include "Firmware.h"
 #include "LanGrant.h"
@@ -171,6 +172,8 @@ void publisher(void *) {
     if (!xQueueSend(queueIn,&in,0)) drops++;
   });
   static Message m;
+  size_t notice=integrations::count;
+  uint32_t announced=0;
   for (;;) {
     if (!WiFi.isConnected() || !client.connected()) {
       connected = false;
@@ -192,6 +195,7 @@ void publisher(void *) {
         delay(5000);
         continue;
       }
+      if(cfg.haDiscovery || cfg.haRetire)notice=0;
       sessions++;
       connected = true;
     }
@@ -199,6 +203,13 @@ void publisher(void *) {
       brokerState = client.state();
       connected = false;
       continue;
+    }
+    if (notice<integrations::count && uint32_t(millis()-announced)>=75) {
+      announced=millis();
+      if(integrations::announce(cfg,node.c_str(),notice,[&](const char *topic,const char *body){
+        return client.publish(topic,body,true);
+      }))++notice;
+      else {++drops; tcp.stop();continue;}
     }
     if ((cfg.remote && xQueueReceive(replies,&m,0)) ||
         xQueueReceive(queueOut, &m, pdMS_TO_TICKS(25))) {
