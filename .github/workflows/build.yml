@@ -59,7 +59,7 @@ jobs:
       - run: python tools/release.py
       - uses: actions/upload-artifact@v4
         with:
-          name: Sunrail-all-profiles
+          name: Sunrail-board-images
           path: dist/firmware/
           if-no-files-found: error
       - name: Provide the verified C6 OTA package as a direct download
@@ -67,6 +67,70 @@ jobs:
         with:
           path: dist/firmware/esp32-c6-victron/Sunrail-esp32-c6-victron.sru
           archive: false
+          if-no-files-found: error
+  wireless:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: |
+          npm install --no-save --ignore-scripts zigbee-herdsman-converters@26.148.0
+          node tests/converter.mjs
+          pip install playwright
+          python -m playwright install --with-deps chromium
+          python tests/wireless_ui.py
+  radio:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - profile: esp32-c6-victron
+            mode: zigbee
+          - profile: esp32-c6-victron
+            mode: matter
+          - profile: heltec-v3
+            mode: matter
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: |
+          pip install platformio==6.2.0
+          python tools/radio_build.py ${{ matrix.profile }} ${{ matrix.mode }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Radio-${{ matrix.profile }}-${{ matrix.mode }}
+          path: dist/radio/*.sru
+          if-no-files-found: error
+  bundle:
+    needs: [platformio, wireless, radio]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          name: Sunrail-board-images
+          path: dist/firmware
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: Radio-*
+          path: dist/radio
+          merge-multiple: true
+      - run: python tools/assemble.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Sunrail-all-profiles
+          path: dist/firmware/
           if-no-files-found: error
   backup:
     runs-on: ubuntu-latest

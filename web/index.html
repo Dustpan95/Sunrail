@@ -1152,7 +1152,7 @@
         if (!$("#dynamic"))
           view.innerHTML =
             '<div id="dynamic"></div><div class="grid"><div class="box"><div class="row"><h2>Live trend</h2><div class="flex"><select aria-label="Measurement" id="metric"><option value="power">Power</option><option value="voltage">Voltage</option><option value="current">Current</option></select><select aria-label="Time window" id="range"><option value="5">5 min</option><option value="15">15 min</option><option value="60">1 hour</option></select></div></div><div class="legend"></div><canvas class="chart" aria-label="Live trend in this browser"></canvas></div><div id="cells"></div></div><div id="energy" class="box"></div><div class="grid" id="lower"></div>';
-        $("#dynamic").innerHTML = section;
+        $("#dynamic").innerHTML = section+wirelessCards(data.wireless);
         $("#energy").hidden = solo;
         $("#energy").innerHTML = solo ? "" : energyView(v,d,data.energy);
         if(!$("#automationSummary"))view.insertAdjacentHTML("beforeend",'<div class="box mt" id="automationSummary"></div>');
@@ -1702,7 +1702,7 @@
           }catch(e){toast(e.message);}
         };
         const publicConfig=()=>{
-          const {keySet,wifiKey,secret,admin,apKey,commandKey,clearSecret,clearKey,clearWifi,...clean}=C;
+          const {keySet,radioFeatures,radioBuild,vicKey,vicKeySet,wifiKey,secret,admin,apKey,commandKey,clearSecret,clearKey,clearWifi,...clean}=C;
           return clean;
         };
         $("#backup").onclick=()=>{
@@ -2569,6 +2569,116 @@
           } catch(err) { saving=false;button.disabled=false;toast(err.message); }
         };
       }
+      function wirelessCards(w){
+        if(!w)return "";
+        let html="";
+        if(w.jbd){
+          const b=w.jbd;
+          html+='<section class="box mt"><h2>JBD · Bluetooth LE</h2>'+
+            (b.ok ? line("Battery",num(b.v,"V",2)+" · "+num(b.a,"A",2))+
+            line("State of charge",num(b.soc,"%",0))+line("Protection mask",b.protect?hex(b.protect):"0x0000")+
+            line("Capacity",num(b.remaining_ah,"Ah")+" / "+num(b.capacity_ah,"Ah"))+
+            line("Cells · mV",esc((b.cells_mv||[]).join(" · ")||"Waiting"))+
+            line("Temperatures · °C",esc((b.temps_c||[]).join(" · ")||"Unavailable")):
+            '<p>Waiting for fresh battery readings. '+esc(w.status)+'</p>')+'</section>';
+        }
+        if(w.vic){
+          const v=w.vic;
+          html+='<section class="box mt"><h2>Victron · Bluetooth LE</h2>'+
+            (v.ok?line("PV power",num(v.pv_w,"W",0))+line("Charger",num(v.out_v,"V",2)+" · "+num(v.out_a,"A"))+
+            line("Yield today",num(v.today_kwh,"kWh",2))+line("Stage / error code",esc(v.stage)+" / "+esc(v.error??"—")):
+            '<p>Waiting for Instant Readout. Check the Bluetooth address and advertisement key.</p>')+'</section>';
+        }
+        return html;
+      }
+      function radioSettings(field){
+        const mask=C.radioFeatures||0;
+        if(!mask)return "";
+        const action=(id,msg)=>'<button type="button" id="'+id+'">'+msg+'</button>';
+        return '<section class="box mt" id="radioSettings"><h2>Wireless integrations</h2>'+
+          '<p>Read-only sensors. Equipment commands and safety checks continue to use wired data. Changes apply after Save and restart.</p>'+
+          (mask&1?'<div class="actions">'+action("scanRadio","Scan for BLE devices")+'</div><div id="foundRadio" class="actions"></div>'+
+            '<div class="inputs">'+field("JBD battery · BLE","jbdBle",0,"checkbox")+field("JBD Bluetooth address","jbdAddr",17)+
+            '<label>JBD address type<select name="jbdType"><option value="0">Public</option><option value="1">Random</option></select></label></div>'+
+            '<p>Choose an FF00 battery module. Close any phone app connected to the module.</p><div class="inputs">'+
+            field("Victron solar charger · BLE","vicBle",0,"checkbox")+field("Victron Bluetooth address","vicAddr",17)+
+            field("Advertisement key"+(C.vicKeySet?" · saved":""),"vicKey",32,"password")+field("Forget advertisement key","forgetVicKey",0,"checkbox")+
+            '</div><p>In VictronConnect enable Instant readout, then copy the 32 hex characters from Product info → Encryption data. Use a trusted LAN.</p>':"")+
+          (mask&14?'<label class="mt">Radio mode<select name="radioMode"><option value="0">Off</option>'+
+            (mask&2?'<option value="1">Zigbee end device</option>':"")+
+            (mask&4?'<option value="2">Matter over Wi-Fi</option>':"")+
+            (mask&8?'<option value="3">Matter over Thread</option>':"")+
+            '</select></label><p id="radioHelp"></p>':"")+
+          '<p class="mt" role="status" id="radioState"></p><div class="actions">'+
+          (C.radioMode===1?action("joinRadio","Join Zigbee network")+action("forgetRadio","Forget Zigbee network"):"")+
+          (C.radioMode>=2?action("codeRadio","Show pairing code")+'<output id="pairCode"></output>':"")+
+          '</div></section>';
+      }
+      function bindRadio(f){
+        if(!$("#radioSettings"))return;
+        if(f.elements.jbdType)f.elements.jbdType.value=String(C.jbdType||0);
+        const sel=f.elements.radioMode;
+        if(sel){
+          sel.value=String(C.radioMode||0);
+          sel.onchange=()=>{
+            $("#radioHelp").textContent=[
+              "Select a mode and save to enable pairing.",
+              "After restart, open Permit join in Zigbee2MQTT or Add device in ZHA. Choose a nearby router there if desired. Press Join Zigbee network here within the permit window. Sunrail searches channels 11–26 for two minutes.",
+              "Pair with a Matter controller on this IPv6 LAN. Use the manual pairing code after restart.",
+              "Use a Matter controller with a Thread border router. Commission by Bluetooth nearby after restart."
+            ][+sel.value];
+          };
+          sel.onchange();
+        }
+        for(const action of ["join","forget","scan","code"]){
+          const button=$("#"+action+"Radio");
+          if(!button)continue;
+          button.onclick=async()=>{
+            if(offline||saving||flashing||data.d.pending||data.control?.busy)return toast("Wait for the gateway to be ready.");
+            if(action==="forget"&&!confirm("Forget the Zigbee network and restart? You will need to permit joining again."))return;
+            button.disabled=true;
+            try{
+              const msg=await api("radio",{action});
+              if(action==="code"){
+                const out=$("#pairCode");
+                out.textContent=msg||"Pairing window closed";
+                setTimeout(()=>out.textContent="",60000);
+              }else toast(msg);
+              if(action==="forget")setTimeout(()=>location.reload(),6500);
+            }catch(e){toast(e.message);}
+            finally{button.disabled=false;}
+          };
+        }
+        radioStatus();
+      }
+      function radioStatus(){
+        if(!$("#radioState"))return;
+        const w=offline?{}:data.wireless||{};
+        $("#radioState").textContent=offline?"Gateway offline":(w.scanning?"Scanning…":w.status||"")+
+          (w.seconds?" · "+w.seconds+" s":"")+(w.channel?" · channel "+w.channel:"");
+        if($("#joinRadio"))$("#joinRadio").disabled=!w.join;
+        if($("#forgetRadio"))$("#forgetRadio").disabled=!w.paired;
+        if($("#codeRadio")){
+          $("#codeRadio").disabled=!w.pairable;
+          if(!w.pairable)$("#pairCode").textContent="";
+        }
+        const list=$("#foundRadio");
+        if(!list)return;
+        list.replaceChildren();
+        if($("#scanRadio"))$("#scanRadio").disabled=!!w.scanning||offline;
+        for(const p of w.peers||[]){
+          const b=document.createElement("button");b.type="button";
+          b.textContent=(p.vic?"Victron ":"JBD ")+p.mac+" · "+p.rssi+" dBm";
+          b.onclick=()=>{
+            const e=$("form").elements;
+            e[p.vic?"vicAddr":"jbdAddr"].value=p.mac;
+            if(!p.vic)e.jbdType.value=String(p.type);
+            e[p.vic?"vicBle":"jbdBle"].checked=true;
+            toast("Address selected. Review settings and save.");
+          };
+          list.append(b);
+        }
+      }
       function settings() {
         C.plant ??= plantDefaults();
         function field(label, key, max = 64, type = "text", min = 1) {
@@ -2645,6 +2755,7 @@
           field("Base topic", "topic", 80) +
           field("Publish interval · seconds", "period", 300, "number") +
           field("Clear stored broker password", "clearSecret", 0, "checkbox") +
+          field("Home Assistant MQTT discovery", "haDiscovery",0,"checkbox") +
           '</div>';
         const energyFields = '<div class="box mt"><h2>Energy estimates</h2><div class="inputs">' +
           field("Inverter efficiency · %", "inverterEfficiency", 100, "number") +
@@ -2697,7 +2808,7 @@
           field("Allow MQTT inverter relay", "relayWrite",0,"checkbox") +
           field("Signing key · 32–64 printable ASCII, no spaces", "commandKey",64,"password") +
           field("Clear signing key","clearKey",0,"checkbox") +
-          '</div></div>' + plantSettings() + '<div class="actions"><button class="primary" type="submit">' +
+          '</div></div>' + radioSettings(field) + plantSettings() + '<div class="actions"><button class="primary" type="submit">' +
           (demo ? "Apply to demo" : "Save and restart") +
           '</button><button type="button" id="cancel">Discard changes</button></div></form>'+'<div id="fw" class="box mt"></div>';
         let f = $("form");
@@ -2713,6 +2824,7 @@
           mode.onchange();
         }
         bindTools();
+        bindRadio(f);
         if(C.wired)$("#journal")?.remove();
         if(C.profile==="esp32-wroom-full"){
           const h=$("#p_heater")?.closest(".box");
@@ -2818,6 +2930,17 @@
             a[k] = +a[k];
           for (let k of ["bms", "clearSecret", "clearWifi","bmsWrite","remote","veWrite","relayWrite","relayLow","clearKey","schedule"])
             a[k] = !!f.elements[k]?.checked;
+          a.haDiscovery=!!f.elements.haDiscovery?.checked;
+          if(a.haDiscovery&&!a.host)return toast("Enter the MQTT broker used by Home Assistant.");
+          if(f.elements.radioMode)a.radioMode=+a.radioMode;
+          if(f.elements.jbdType){
+            a.jbdType=+a.jbdType;
+            for(const k of ["jbdBle","vicBle","forgetVicKey"])a[k]=f.elements[k].checked;
+            const valid=s=>/^([0-9a-f]{2}:){5}[0-9a-f]{2}$/i.test(s);
+            if(a.jbdBle&&!valid(a.jbdAddr)||a.vicBle&&!valid(a.vicAddr))return toast("Scan or enter the Bluetooth address, including colons.");
+            if(a.vicKey&&(!/^[a-f0-9]{32}$/i.test(a.vicKey)||a.forgetVicKey))return toast("Enter a 32-digit hexadecimal advertisement key or choose Forget.");
+            if(a.vicBle&&!a.vicKey&&(!C.vicKeySet||a.forgetVicKey||a.vicAddr.toLowerCase()!==C.vicAddr.toLowerCase()))return toast("Enter the Instant Readout key for this address.");
+          }
           if(C.wired)a.relayLow=true;
           a.offMinute=minutes("offMinute");
           a.onMinute=minutes("onMinute");
@@ -3231,7 +3354,7 @@
               ? "Disconnected"
               : v.ok
                 ? "Receiving data"
-                : "Waiting for MPPT");
+                : data.wireless?.vic?.ok ? "Victron BLE · read only" : "Waiting for MPPT");
         let msg =
           d.maintenance && !offline
             ? (d.wired ? "Maintenance active. Release BOOT. Relay controls are in Settings." : d.heltec ? "Setup network active. Release BOOT. Use Settings to select a BMS." : "Maintenance network active. Release BOOT. See Firmware & updates in Settings.")
@@ -3240,7 +3363,7 @@
               : d.ap
                 ? "Setup network active. Configure Wi-Fi in Settings."
                 : !v.ok
-                  ? "Waiting for VE.Direct data. Open Diagnostics to check the serial link."
+                  ? (data.wireless?.vic?.ok ? "Victron BLE connected. VE.Direct is offline. Wireless readings are shown separately below." : "Waiting for VE.Direct data. Open Diagnostics to check the serial link.")
                   : v.error
                     ? "Charger fault " +
                       v.error +
@@ -3256,12 +3379,13 @@
           : "";
         if (page === 0) dashboard(v, b, d);
         if (page === 1) {
-          if (d.bms_enabled === false) view.innerHTML = '<div class="box"><h2>Battery monitor offline by design</h2><p>JBD polling is disabled. See Overview for charger terminal voltage and output current. Leave the BMS cable disconnected until its isolated interface is ready.</p></div>';
+          if (data.wireless?.jbd && d.bms_enabled === false) view.innerHTML=wirelessCards(data.wireless);
+          else if (d.bms_enabled === false) view.innerHTML = '<div class="box"><h2>Battery monitor offline by design</h2><p>JBD polling is disabled. See Overview for charger terminal voltage and output current. Leave the BMS cable disconnected until its isolated interface is ready.</p></div>';
           else packView(b);
         }
         if (page === 2 && offline) view.innerHTML = '<div class="box">Reconnect to read the controller history.</div>';
         if (page === 4 && offline && !$("form")) view.innerHTML = '<div class="box">Reconnect to load settings.</div>';
-        if (page === 4) chargerUI();
+        if (page === 4) {chargerUI();radioStatus();}
         if (page === 3) troubleshooting(v, b, d);
       }
       async function tick() {

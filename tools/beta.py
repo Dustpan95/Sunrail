@@ -11,12 +11,14 @@ from tempfile import TemporaryDirectory
 from urllib.parse import urlencode
 from zipfile import ZipFile
 
+from variants import OPTIONS, validate
 from package import HEADER, PROFILES, check_layout, pack
 
 REPO = "Dustpan95/Sunrail"
 BRANCHES = ("feature/unified-platformio", "main")
 JOBS = {
-    "build.yml": {"beta-tests", "victron-editor", "platformio", "backup", "gateway"},
+    "build.yml": {"beta-tests", "victron-editor", "platformio", "backup", "gateway", "wireless", "bundle"} |
+                 {f"radio ({profile}, {mode})" for profile, mode in OPTIONS.values()},
     "bench.yml": {"readers (wroom)", "readers (waveshare)", "readers (pico2w)", "simulated"},
 }
 C6 = "Sunrail-esp32-c6-victron.sru"
@@ -120,6 +122,8 @@ def packages(raw, tag, archive_digest, c6_digest):
             raise ValueError(f"Mismatched firmware for {profile}")
         check_layout(image[0x8000:0x9000], profile)
         assets[name] = ota
+    if tuple(map(int, RC.fullmatch(tag).groups())) > (0,8,0,7):
+        validate(files, tag)
     if any(not re.fullmatch(r"licenses/[^/]+", name) for name in files):
         raise ValueError("Unexpected archive entry")
     if digest(assets[C6]) != c6_digest:
@@ -152,7 +156,9 @@ def notes(tag, checks):
         "", "Use **Settings → Firmware & updates** with the exact profile installed on your board.",
         "", "| Profile | OTA file |", "| --- | --- |",
         *(f"| {p} | `Sunrail-{p}.sru` |" for p in PROFILES), "",
-        "The ZIP contains first-install images, OTA packages, license notices and instructions. "
+        "The ZIP contains first-install images, standard OTA packages and optional radio builds in `radio/`. "
+        f"[Radio selection and pairing]({url}/blob/{tag}/docs/Wireless.md). "
+        "It also includes license notices and instructions. "
         "`SHA256SUMS.txt` covers all five downloads.", "",
         f"[Firmware checks]({url}/actions/runs/{checks['build.yml'][0]}) · "
         f"[Field bench checks]({url}/actions/runs/{checks['bench.yml'][0]})",

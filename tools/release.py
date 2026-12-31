@@ -63,10 +63,10 @@ def main():
     shutil.copyfile("docs/FLASHING.txt",out/"FLASHING.txt")
     notices=out/"licenses"
     notices.mkdir()
-    for lib in Path(".pio/libdeps/esp32-wroom-full").iterdir():
+    for lib in [*Path(".pio/libdeps/esp32-wroom-full").iterdir(), Path(".pio/libdeps/esp32-c6-victron/NimBLE-Arduino")]:
         if lib.is_dir():
             for file in lib.iterdir():
-                if file.is_file() and file.name.lower().startswith(("license","copying")):
+                if file.is_file() and file.name.lower().startswith(("license","copying","notice")):
                     shutil.copyfile(file,notices/(lib.name+"-"+file.name))
     for name in ["LGPL-2.1","Apache-2.0"]:
         file=Path("/usr/share/common-licenses")/name

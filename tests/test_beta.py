@@ -13,6 +13,7 @@ from zipfile import ZipFile
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 import beta
 from package import PROFILES, pack
+from variants import OPTIONS
 
 SHA, OLD = "a" * 40, "b" * 40
 TAG = "v0.8.0-rc10"
@@ -37,6 +38,13 @@ def firmware():
         parts += b"\xeb\xeb" + b"\xff" * 14 + md5(parts, usedforsecurity=False).digest()
         files[f"{name}/Sunrail-{name}.sru"] = pack(app, name)
         files[f"{name}/FIRST-INSTALL-ONLY-{name}.bin"] = b"\xff"*0x8000 + parts.ljust(0x8000, b"\xff") + app
+        for variant, (profile, stack) in OPTIONS.items():
+            if profile == name:
+                marker = f"sunrail-radio-{stack}\0".encode()
+                image = app.copy()
+                image[192:192+len(marker)] = marker
+                image[-32:] = sha256(image[:-32]).digest()
+                files[f"radio/Sunrail-{variant}.sru"] = pack(image, name)
     return files
 
 
@@ -206,6 +214,16 @@ class Beta(unittest.TestCase):
                       {**self.files, path: self.files["esp32-c6-victron/" + beta.C6]},
                       {**self.files, path: self.files[path][:-1]}):
             self.raw = bundle(files)
+            with self.assertRaises((ValueError, KeyError)):
+                beta.promote(self.event)
+        self.assertFalse(self.writes)
+
+    def test_radio_assets_cannot_be_omitted_or_substituted(self):
+        bad = self.files.copy()
+        key = "radio/Sunrail-esp32-c6-victron-zigbee.sru"
+        del bad[key]
+        for variant in (bad, {**bad, key: self.files["esp32-c6-victron/" + beta.C6]}):
+            self.raw = bundle(variant)
             with self.assertRaises((ValueError, KeyError)):
                 beta.promote(self.event)
         self.assertFalse(self.writes)

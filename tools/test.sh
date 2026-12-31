@@ -13,6 +13,11 @@ run() {
   c++ -O2 "$@" -std=c++14 -Wall -Wextra ${TEST_CXXFLAGS:-} -Itests/stubs -Iinclude -Isrc -I.pio/libdeps/esp32-wroom-full/ArduinoJson/src "tests/$test.cpp" -o "$out/$label" -lcrypto
   "$out/$label"
 }
+run integrations integrations -DSUNRAIL_C6 -DSUNRAIL_VICTRON -DSUNRAIL_BLE
+run meshoptions integrations -DSUNRAIL_C6 -DSUNRAIL_VICTRON -DSUNRAIL_ZB -DSUNRAIL_MATTER
+run wiredoptions integrations -DSUNRAIL_FULL
+run s3options integrations -DSUNRAIL_HELTEC -DSUNRAIL_WIRED -DSUNRAIL_BLE
+run zigbeeed zigbee -DSUNRAIL_C6 -DSUNRAIL_VICTRON -Itests/radio
 run c6grant grant -DSUNRAIL_VICTRON -DSUNRAIL_C6
 python3 tests/web_fixture.py > "$out/web-fixture.inc"
 run c6admin admin -I"$out" -DSUNRAIL_VICTRON -DSUNRAIL_C6
@@ -49,6 +54,7 @@ run otahel ota -DSUNRAIL_HELTEC -DSUNRAIL_WIRED
 run otafull ota -DSUNRAIL_FULL
 run otave ota -DSUNRAIL_VICTRON
 if [ "${SUNRAIL_BROKER_TEST:-0}" = 1 ]; then
+  python3 tests/discovery_broker.py "$out/integrations"
   python3 tests/broker.py "$out/outputs"
   python3 tests/broker.py "$out/s3commands"
 fi

@@ -1,8 +1,15 @@
 # Sunrail
 
-**0.8.0-rc7** · One PlatformIO project for four solar gateway configurations. Each build embeds the dashboard, Wi-Fi setup, configurable NTP, MQTT, diagnostics and an OTA receiver. All four profiles compile and support [updates over normal Wi-Fi](docs/Updates.md#install-an-update) from rc5 onward. Physical commissioning remains open.
+**0.8.0-rc8** · One PlatformIO project for four solar gateway configurations. Each build embeds the dashboard, Wi-Fi setup, configurable NTP, MQTT, diagnostics and an OTA receiver. All four profiles compile and support [updates over normal Wi-Fi](docs/Updates.md#install-an-update) from rc5 onward. Physical commissioning remains open.
 
 [Windows and ESP32 backup](WINDOWS.md) · [Pin maps](#hardware) · [Validation](VERIFICATION.md) · [Simulated dashboard on main](https://dustpan95.github.io/Sunrail/)
+
+## What changed in rc8
+
+- Enable **Home Assistant MQTT discovery** in Settings on any board. All new integrations default to off and publish sensor data only.
+- The standard ESP32-C6 and Heltec V3 builds support independent JBD and Victron BLE monitors. Wired controls and interlocks still use the original UARTs.
+- The release ZIP includes alternative OTA images under `radio/`. The C6 can run a Zigbee end device or Matter over Wi-Fi or Thread. Heltec V3 also supports the Matter Wi-Fi image. Matter currently exposes two status contacts.
+- See [Wireless setup and limitations](docs/Wireless.md) for choosing an image, joining via a Zigbee router, selecting BLE devices and commissioning Matter. Radio interoperability still needs physical testing.
 
 ## What changed in rc7
 
@@ -61,7 +68,7 @@ Use **esp32-c6-victron** even though the C6 module also bears the WROOM name. Th
 2. After backup and with field wiring disconnected, choose **Upload** under the same environment. The DevKitC-1 has a USB-to-UART bridge and a native USB port. Use just one at a time. For a specific Windows port, replace COM5 in `pio run -e esp32-c6-victron -t upload --upload-port COM5`. Never force a chip mismatch.
 3. Open **Monitor** at 115200 baud. The firmware uses native USB when connected, otherwise UART0 on GPIO16/17. If you missed the initial credentials, send `RESET-LOGIN` with a newline to rotate them. See [first boot](#first-boot-and-updates).
 4. Power down before wiring the isolated VE.Direct link. Use two distinct pins from GPIO18–23 if remapping in Settings. Keep GPIO12/13 for native USB and GPIO9 for BOOT. Under **Settings → Serial connections → Victron mode**, choose **RX only** for passive broadcasts or **RX & TX** for HEX requests, then save and restart. RX only leaves TX undriven and disables charger commands. The first upgrade from rc3 resets the C6 UART pins to 18/19 and keeps network settings. Confirm charger identity and fresh data before enabling any writes.
-5. For a subsequent OTA update use **Sunrail-esp32-c6-victron.sru**. From rc5 onward, sign in at the normal device IP from the same subnet and open **Settings → Firmware & updates**. On rc3 or rc4, use the maintenance AP to install rc7. See [update instructions](docs/Updates.md).
+5. For a subsequent OTA update use **Sunrail-esp32-c6-victron.sru**. From rc5 onward, sign in at the normal device IP from the same subnet and open **Settings → Firmware & updates**. On rc3 or rc4, use the maintenance AP to install rc8. See [update instructions](docs/Updates.md).
 
 ## Hardware
 
@@ -98,6 +105,6 @@ See [Automatic beta releases](docs/Releases.md) for the test requirements, promo
 
 Edit the embedded web application in **web/index.html**. Run `python tools/demo.py` to create the isolated static preview under **_site/**. The public Pages workflow follows main. It cannot issue device commands. The hosted demo may differ from a local development build.
 
-The [field readers](docs/FieldBench.md) and [older Bluetooth and radio experiments](docs/Heltec.md) are separate references. The four selectable builds use no BLE or Meshtastic stack. No Sparkplug dependency is required.
+The [field readers](docs/FieldBench.md) and [older Bluetooth and radio experiments](docs/Heltec.md) are separate references. The integrated BLE monitors are described in [Wireless](docs/Wireless.md). Meshtastic remains separate. No Sparkplug dependency is required.
 
 [MIT license](LICENSE)

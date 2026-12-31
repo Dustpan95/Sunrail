@@ -1,6 +1,10 @@
 #pragma once
 #include "Outputs.h"
+#if defined(ESP_IDF_VERSION_MAJOR) && ESP_IDF_VERSION_MAJOR >= 6
+#include <psa/crypto.h>
+#else
 #include <mbedtls/md.h>
+#endif
 
 struct Incoming {
   unsigned session;
@@ -49,10 +53,24 @@ struct Remote {
     int n = snprintf(body,sizeof body,"%s\n%s\n%s",nonce,d["id"].as<const char *>(),
                      d["op"].as<const char *>());
     uint8_t sum[32];
+#if defined(ESP_IDF_VERSION_MAJOR) && ESP_IDF_VERSION_MAJOR >= 6
+    if(n<0 || size_t(n)>=sizeof body)return false;
+    psa_key_attributes_t attr=PSA_KEY_ATTRIBUTES_INIT;
+    psa_set_key_type(&attr,PSA_KEY_TYPE_HMAC);
+    psa_set_key_algorithm(&attr,PSA_ALG_HMAC(PSA_ALG_SHA_256));
+    psa_set_key_usage_flags(&attr,PSA_KEY_USAGE_SIGN_MESSAGE);
+    psa_key_id_t key=0;
+    if(psa_import_key(&attr,(const uint8_t*)cfg.commandKey,strlen(cfg.commandKey),&key)!=PSA_SUCCESS)return false;
+    size_t length=0;
+    auto result=psa_mac_compute(key,PSA_ALG_HMAC(PSA_ALG_SHA_256),(const uint8_t*)body,n,sum,sizeof sum,&length);
+    psa_destroy_key(key);
+    if(result!=PSA_SUCCESS||length!=sizeof sum)return false;
+#else
     const auto *md = mbedtls_md_info_from_type(MBEDTLS_MD_SHA256);
     if (!md || n<0 || size_t(n)>=sizeof body ||
         mbedtls_md_hmac(md,(const uint8_t*)cfg.commandKey,strlen(cfg.commandKey),
                         (const uint8_t*)body,n,sum)) return false;
+#endif
     const char *hex = "0123456789abcdef", *mac = d["mac"];
     unsigned diff = 0;
     for (int i=0; i<32; ++i) {

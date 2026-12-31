@@ -14,7 +14,7 @@ The same checks cover a new RC already on `main`. Pull requests, forks and other
 
 [Sunrail beta](../.github/workflows/beta.yml) runs when either **Firmware** or **Field bench** succeeds. The first completion usually waits for its peer. The last completion checks the latest push runs for both workflows at the exact branch tip, including all required jobs. Only the trusted default branch supplies the publishing code.
 
-[The publisher](../tools/beta.py) verifies the build archive digest, every internal checksum, all four profile identities, chips, partition tables, embedded versions and matching first-install images. The C6 file must also match its standalone CI artifact. It does not compile a second set of binaries.
+[The publisher](../tools/beta.py) verifies the build archive digest, every internal checksum, all four profile identities, chips, partition tables, embedded versions and matching first-install images. The C6 file must also match its standalone CI artifact. Starting with rc8 the Firmware matrix also compiles the three optional [wireless images](Wireless.md). The bundle job checks the dashboard, board ID, image digest, version, radio identity and slot size before merging them under `radio/` and recalculating the manifest. The release validator requires all three. The publisher never recompiles the binaries.
 
 The publisher fast-forwards `main` without force, then stages a draft at that commit. It checks all six GitHub asset digests before publishing the beta. Each release includes four profile-specific OTA packages, the original all-profiles ZIP and `SHA256SUMS.txt`. The beta leaves the stable Latest designation alone. After promotion the workflow refreshes the Pages demo.
 

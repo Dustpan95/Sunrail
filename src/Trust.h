@@ -16,7 +16,7 @@ struct Trust {
     mbedtls_x509_crt cert;
     mbedtls_x509_crt_init(&cert);
     bool valid=mbedtls_x509_crt_parse(&cert,(const unsigned char*)s.c_str(),s.length()+1)==0 &&
-#if defined(SUNRAIL_C6)
+#if defined(SUNRAIL_C6) || ESP_IDF_VERSION_MAJOR >= 6
                mbedtls_x509_crt_get_ca_istrue(&cert) == 1 && !cert.next;
 #else
                cert.ca_istrue && !cert.next;
