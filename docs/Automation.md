@@ -4,6 +4,18 @@ The full WROOM profile targets classic ESP32-WROOM-32 with the standard 4 MiB pa
 
 **Automatic outputs can energize after boot.** Start with loads disconnected. A relay status bit reports software demand. A stuck output or welded contact requires independent protection. No commissioning on actual equipment has been performed for this build.
 
+## Relays on the dashboard
+
+Use **Relays** for live commands and the reason each output is on, off or inhibited. Use **Settings → Relays & thermostat** to change assignments, parameters and permissions. The edit buttons open the associated settings. Review before saving. Settings changes restart the controller. Output commands take effect without saving settings. Check the [Heltec wiring](Heltec-Wired.md) or [full WROOM pins](../README.md#hardware) before enabling anything.
+
+| Output | Function | Commissioning |
+|---|---|---|
+| K1 | Inverter request | Disabled, maintained with optional schedule, or momentary. Verify contact polarity and pulse duration. Contact state alone cannot prove inverter operation. |
+| K2 | Battery heater | Select temperature inputs, start and stop thresholds (defaults 4 and 9 °C), high and disagreement trips, runtime and reserve. Off and Auto only. No forced heat. |
+| K3 and K4 | Independent auxiliary rules | Give each a label (24 UTF-8 bytes maximum). Start with a fan, surplus load or low SOC template, disable the rule or edit conditions and delays. Off, Auto and timed Hand retain interlocks. |
+
+These are fixed wiring roles. A template fills the form for review and does not itself command the output. The heater still needs its selected sensors, discharge permission and on Heltec the physical heater permissive. Test trips and loss of sensors with loads disconnected and use an independent thermal cutoff. Both Victron-only profiles explain the absent outputs. BLE telemetry cannot satisfy a wired BMS permissive.
+
 ## Add-on build list
 
 These fixed assignments are for a WROOM with the default UART pins. Configuration rejects collisions with either UART and an enabled inverter relay. Use 3.3 V logic and inactive hardware bias through reset. Check each board's pin availability before building.

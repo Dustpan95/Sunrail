@@ -263,6 +263,8 @@ struct Plant {
     o["probe1_id"]=romLabel[0];o["probe2_id"]=romLabel[1];
 #endif
 #endif
+    o["heat_off"]=heatOff;
+    o["io_fault"]=ioFault;
     o["heater"]=heat;o["heat_state"]=heatReason;o["trip"]=trip;
     o["alarm"]=alarms;o["unacked"]=unacked;o["first"]=first;o["seq"]=sequence;
     o["charge_cold_only"]=chargeColdOnly;o["heater_permit"]=heaterPermit;
@@ -270,6 +272,8 @@ struct Plant {
     o["rtc"]=rtcOK;o["fram"]=framOK;o["oled"]=displayOK;
     for(int i=0;i<2;++i){
       auto a=o.createNestedObject(i?"aux2":"aux1");
+      const auto now=uptimeMs();
+      a["hand_s"]=aux[i].mode==2 && aux[i].until>now ? (aux[i].until-now+999)/1000 : 0;
       a["on"]=aux[i].on;a["mode"]=aux[i].mode;a["demand"]=aux[i].demand;
       number(o,i?"probe2_c":"probe1_c",probe[i].read(uptimeMs()));
     }

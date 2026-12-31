@@ -33,6 +33,9 @@ remaining = files.copy()
 validate(remaining, tag)
 if remaining:
     raise ValueError("Unexpected optional firmware")
+for image in (root/"heltec-v3/Sunrail-heltec-v3.sru", updates/"Sunrail-heltec-v3-matter.sru"):
+    if b"sunrail-sx1262-v1" not in image.read_bytes()[HEADER.size:]:
+        raise ValueError(f"Missing Heltec Meshtastic capability in {image}")
 page = Path("web/index.html").read_bytes()
 (root/"radio").mkdir()
 for key, data in files.items():

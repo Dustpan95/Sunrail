@@ -1,3 +1,7 @@
+# RC9 verification scope
+
+See [integration verification and field acceptance](docs/Testing.md#rc9-integration-coverage). Firmware and Field bench run on the release commit. The release ZIP contains exact image sizes and checksums. Earlier results below apply to the named revisions only.
+
 # RC7 verification scope
 
 The [RC7 test procedure](docs/Testing.md#rc7-editor-coverage) uses isolated simulated devices. [Coverage and restrictions](docs/Victron.md) apply to the SmartSolar 100/30 A056 on 1.74. The reported working physical C6 installation used RC6. No RC7 installation or live charger writes were performed as part of development.

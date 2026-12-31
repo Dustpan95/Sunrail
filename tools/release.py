@@ -63,7 +63,7 @@ def main():
     shutil.copyfile("docs/FLASHING.txt",out/"FLASHING.txt")
     notices=out/"licenses"
     notices.mkdir()
-    for lib in [*Path(".pio/libdeps/esp32-wroom-full").iterdir(), Path(".pio/libdeps/esp32-c6-victron/NimBLE-Arduino")]:
+    for lib in [*Path(".pio/libdeps/esp32-wroom-full").iterdir(), Path(".pio/libdeps/esp32-c6-victron/NimBLE-Arduino"), Path(".pio/libdeps/heltec-v3/RadioLib")]:
         if lib.is_dir():
             for file in lib.iterdir():
                 if file.is_file() and file.name.lower().startswith(("license","copying","notice")):

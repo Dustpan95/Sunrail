@@ -44,6 +44,12 @@ Sign in as **admin** at the normal device IP from its trusted subnet. Use Settin
 
 Build the exact environment in PlatformIO. Select its `Sunrail-<profile>.sru` from `.pio/build/<profile>/` or the corresponding release folder. Every profile has a distinct identifier. Older generic WROOM firmware expects a different identifier and the older wired V3 did not expose OTA. Plan a backed-up USB migration to this version for those devices. Never rename a .bin or edit an OTA header. Release all relay requests and inhibit automation before entering maintenance. The SHA-256 digest detects accidental corruption. It cannot authenticate the publisher.
 
+### Selecting an image from a ZIP
+
+Older dashboards (including rc8) require the individual matching `.sru`. **Once rc9 is running**, select the original GitHub all-profiles firmware ZIP under Settings → Updates & backup, choose an available image for this profile, and review the selection before installing. The browser extracts one file locally. The ESP32 receives the same OTA package as an individual upload. If browser decompression is unavailable, extract the file manually. A GitHub source-code ZIP cannot be used. Verify the published checksum independently.
+
+A single download can contain mutually exclusive builds. The installed A/B partition table gives each slot a fixed capacity. Loading a smaller application first leaves the next slot unchanged. A larger layout with a dedicated recovery application would require a separate flash migration and power-loss recovery testing. This release keeps both existing application slots and the rollback path.
+
 ### Normal Wi-Fi on all four profiles from rc5
 
 The two WROOM builds, wired Heltec V3 and C6 support updates on the trusted LAN. Turn off active relays, heater and auxiliary outputs and wait for any commands to finish. Open the device's IPv4 address or its `sunrail-….local` hostname from the same subnet, log in and choose **Settings → Firmware & updates → Verify and install** with the matching board and profile package selected. Keep power connected. The page checks for the new active slot and reloads after boot confirmation. Verify the version and live readings. Check the device IP directly before retrying if the browser loses contact.
@@ -52,7 +58,7 @@ The dashboard requests a single-use authorization tied to the client address, fi
 
 ### Maintenance AP on all boards
 
-Use this path to install rc7 on compatible pre-rc5 firmware or recover local access. Boards without a compatible OTA receiver still require initial USB installation.
+Use this path to install rc9 on compatible pre-rc5 firmware or recover local access. Boards without a compatible OTA receiver still require initial USB installation.
 
 1. Ensure stable power. After startup, hold the board's **BOOT** button (GPIO9 on the C6, GPIO0 on the other boards) for three seconds and release. Holding BOOT during reset can enter serial download mode. Maintenance disconnects normal Wi-Fi and MQTT. Expect telemetry gaps.
 2. Join the setup AP, log in at **http://192.168.4.1/** and open **Settings → Firmware & updates**. Select the .sru file and choose **Verify and install**. The maintenance window lasts ten minutes. Normal LAN uploads are disabled during maintenance.

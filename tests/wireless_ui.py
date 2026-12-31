@@ -81,3 +81,7 @@ with sync_playwright() as pw:
         print("Optional integration UI passed",mask,mode)
         page.close()
     browser.close()
+
+# Run against the same browser installation used by the integration job.
+import subprocess, sys
+subprocess.run([sys.executable, "tests/controls_ui.py"], check=True)

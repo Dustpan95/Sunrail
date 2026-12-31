@@ -42,7 +42,7 @@ struct Report {
   char text[144]={};
   uint32_t flags=0;
   uint64_t at=0;
-  void fill(const Acquisition &bus,uint64_t now){
+  template<class Bus> void fill(const Bus &bus,uint64_t now){
     at=now;
     const auto &p=bus.pack;
     char battery[72]="BMS ?",pv[44]="PV ?";

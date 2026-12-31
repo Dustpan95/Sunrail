@@ -5,8 +5,8 @@
 #include "Remote.h"
 #ifndef SUNRAIL_VICTRON
 #include "BoardIO.h"
-#include "Modbus.h"
 #endif
+#include "Modbus.h"
 #include "Trust.h"
 #include <driver/gpio.h>
 #include <esp_timer.h>
@@ -61,8 +61,8 @@ Firmware ota;
 Relay relay;
 #ifndef SUNRAIL_VICTRON
 BoardIO hardware;
-Modbus registers;
 #endif
+Modbus registers;
 Trust trust;
 std::atomic<bool> rtcUpdate{false},timeReady{false};
 std::atomic<bool> synced{false};
@@ -152,6 +152,7 @@ bool webWriteActive() {
 }
 QueueHandle_t queueOut = nullptr, queueIn = nullptr, replies = nullptr;
 std::atomic<bool> connected{false};
+std::atomic<uint32_t> bridgeAt{0};
 std::atomic<int> brokerState{-1};
 std::atomic<unsigned> drops{0}, published{0}, sessions{0};
 
@@ -172,8 +173,13 @@ void publisher(void *) {
   }
   String root = String(cfg.topic) + "/", lwt = root + "availability";
   const String requestTopic = root + "command";
-  if (cfg.remote) client.setCallback([&requestTopic](char *topic,uint8_t *data,unsigned len) {
-    if (requestTopic!=topic || !len || len>240 || memchr(data,0,len)) return;
+  const String bridgeTopic=root+"companion/opcua";
+  if (cfg.remote||cfg.opcMonitor) client.setCallback([&requestTopic,&bridgeTopic](char *topic,uint8_t *data,unsigned len) {
+    if(cfg.opcMonitor && bridgeTopic==topic){
+      bridgeAt=(len==5&&!memcmp(data,"ready",5))?millis():0;
+      return;
+    }
+    if (!cfg.remote || requestTopic!=topic || !len || len>240 || memchr(data,0,len)) return;
     Incoming in{};
     in.session = sessions.load();
     in.received = uptimeMs();
@@ -192,6 +198,7 @@ void publisher(void *) {
         delay(1000);
         continue;
       }
+      bridgeAt=0;
       xQueueReset(queueOut);
       if (cfg.remote) { xQueueReset(queueIn); xQueueReset(replies); }
       bool ok = client.connect(node.c_str(), *cfg.user ? cfg.user : nullptr,
@@ -204,6 +211,7 @@ void publisher(void *) {
         delay(5000);
         continue;
       }
+      if(cfg.opcMonitor)client.subscribe(bridgeTopic.c_str(),0);
       if(cfg.haDiscovery || cfg.haRetire)notice=0;
       sessions++;
       connected = true;
@@ -278,6 +286,13 @@ void diag(JsonObject o) {
   o["pending"] = ota.pending;
   o["version"] = sunrail::Version;
   o["profile"] = sunrail::Profile;
+#ifdef SUNRAIL_MATTER
+  o["radio_build"]="matter";
+#elif defined(SUNRAIL_ZB)
+  o["radio_build"]="zigbee";
+#else
+  o["radio_build"]="standard";
+#endif
 #ifdef SUNRAIL_C6
   o["veDuplex"]=cfg.veDuplex;
   o["vrx"]=cfg.vrx;
@@ -294,7 +309,9 @@ void diag(JsonObject o) {
 #endif
 #ifdef SUNRAIL_MESH
   o["mesh"]=air::status();
-  o["mesh_queued"]=air::accepted.load();
+  o["mesh_sent"]=air::accepted.load();
+  o["mesh_skipped"]=air::skipped.load();
+  if(air::accepted.load())o["mesh_age_s"]=uint32_t(millis()-air::lastSent.load())/1000;
   o["mesh_refused"]=air::refused.load();
 #endif
 #endif
@@ -310,6 +327,12 @@ void diag(JsonObject o) {
   if (WiFi.isConnected())
     o["rssi"] = WiFi.RSSI();
   o["mqtt"] = connected.load();
+  o["modbus"]=registers.started;
+  o["mb_peer"]=registers.linked;
+  o["mb_requests"]=registers.requests;
+  o["mb_rejected"]=registers.rejected;
+  const uint32_t stamp=bridgeAt.load();
+  o["opc_heartbeat"]=cfg.opcMonitor && connected.load() && stamp && uint32_t(millis()-stamp)<35000;
   o["enabled"] = bool(*cfg.host);
   o["broker_code"] = brokerState.load();
   o["sent"] = published.load();
@@ -386,6 +409,9 @@ void publishTick() {
     static Message packet;
     DynamicJsonDocument d(2048);
     relay.reportPlant(d.to<JsonObject>(),cfg,bus);
+#ifndef SUNRAIL_VICTRON
+    d["inverter_request"]=relay.active.load();
+#endif
     if(packet.prepare("plant",d,session) && xQueueSend(queueOut,&packet,0)){
       seq=relay.sequence;prior=session;at=t;
     }
@@ -1086,15 +1112,6 @@ void loop() {
   while (console.available()) {
     char c = console.read();
     if (c == '\r' || c == '\n') {
-#ifdef SUNRAIL_MESH
-      if (!tooLong && input.startsWith("MESH-")) {
-        if(air::provision(input.c_str())){
-          localConsole().println("Radio settings stored. Restarting.");
-          delay(100);
-          restartGateway();
-        }else localConsole().println("Invalid radio settings or storage failure.");
-      }
-#endif
       if (!tooLong && input == "RESET-LOGIN") {
         if (ota.pending || rebootAt || bus.writing())
           localConsole().println("Wait for boot confirmation or restart.");
@@ -1132,9 +1149,9 @@ void loop() {
   static bool radioStarted=false;
   if(!radioStarted && hardware.initialized && !ota.pending){
     radioStarted=true;
-    air::start();
+    air::start(cfg);
   }
-  air::publish(bus);
+  air::publish(bus,webBusy()||maintenance||ap||bus.writing());
 #endif
   bool chargerBusy=bus.control.busy(),fetBusy=bus.fet.busy();
   bool editing=bus.editor.busy();
@@ -1163,10 +1180,7 @@ void loop() {
 #endif
     bus.meterTick(uint64_t(tv.tv_sec) * 1000 + tv.tv_usec / 1000);
   }
-#ifndef SUNRAIL_VICTRON
-  registers.run(WiFi.isConnected() && !ap && !maintenance && !ota.pending &&
-                !ota.receiving && !ota.ready && !rebootAt,cfg,bus,relay);
-#endif
+  registers.run(stationOnline()&&!webBusy(),cfg,bus,relay);
   // Start optional stacks only after rollback confirmation and a usable LAN.
   if(!webBusy() && stationOnline() && !bus.writing()){
 #ifdef SUNRAIL_BLE

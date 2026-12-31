@@ -1,5 +1,11 @@
 # Sunrail regression testing
 
+## RC9 integration coverage
+
+Run the full Firmware and Field bench jobs. The native suite in `tools/test.sh` includes four profiles on real loopback Modbus sockets and fixed Meshtastic packet, pacing and configuration fixtures. `python3 tests/gateway.py --opc` exercises a real local OPC UA client and server. The wireless Chromium suite includes navigation, settings, simulated relay commands, capability gating and companion export. Release assembly checks the Heltec capability in both images. After downloading and extracting the release ZIP, use `node tests/bundle.js path/to/release.zip path/to/extracted` to compare each browser selection byte for byte.
+
+Field acceptance still requires the correct antenna and a receiving node for Heltec, checking each output with loads disconnected, verifying sensor loss and the switch interlock, and testing the installed network and update recovery. No bench test in CI transmits over the air or changes live equipment.
+
 ## RC7 editor coverage
 
 Run the existing full suite below. For a quick browser check before building images, run `python3 tests/profiles_ui.py --editor-smoke` with Playwright and Chromium installed. The full workflow also tests foreign OTA files.

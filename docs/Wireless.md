@@ -7,7 +7,7 @@ All new options start off. Use the existing admin session on a trusted local net
 | Board | Standard image | Alternatives in the release ZIP under `radio/` |
 | --- | --- | --- |
 | ESP32-C6 Victron | MQTT discovery and BLE | `Sunrail-esp32-c6-victron-zigbee.sru` or `Sunrail-esp32-c6-victron-matter.sru` (Wi-Fi or Thread) |
-| Heltec WiFi LoRa 32 V3 | MQTT discovery and BLE | `Sunrail-heltec-v3-matter.sru` (Wi-Fi) |
+| Heltec WiFi LoRa 32 V3 | MQTT discovery, BLE and [Meshtastic](Heltec.md#optional-onboard-meshtastic-reports) | `Sunrail-heltec-v3-matter.sru` (Wi-Fi and Meshtastic) |
 | ESP32-WROOM Victron and Full | MQTT discovery | None with the current 4 MiB layout |
 
 All alternative images support MQTT discovery. The separate builds keep both OTA slots and the existing storage layout. A combined image would strain flash and RAM. The C6 shares its 2.4 GHz radio between Wi-Fi, BLE and 802.15.4. Only the C6 has native Thread and Zigbee here. Even the smaller WROOM BLE prototype exceeded the 1,310,720-byte slot. Both WROOM profiles keep LAN OTA.

@@ -1,8 +1,15 @@
 # Sunrail
 
-**0.8.0-rc8** · One PlatformIO project for four solar gateway configurations. Each build embeds the dashboard, Wi-Fi setup, configurable NTP, MQTT, diagnostics and an OTA receiver. All four profiles compile and support [updates over normal Wi-Fi](docs/Updates.md#install-an-update) from rc5 onward. Physical commissioning remains open.
+**0.8.0-rc9** · One PlatformIO project for four solar gateway configurations. Each build embeds the dashboard, Wi-Fi setup, configurable NTP, MQTT, diagnostics and an OTA receiver. All four profiles compile and support [updates over normal Wi-Fi](docs/Updates.md#install-an-update) from rc5 onward. Physical commissioning remains open.
 
 [Windows and ESP32 backup](WINDOWS.md) · [Pin maps](#hardware) · [Validation](VERIFICATION.md) · [Simulated dashboard on main](https://dustpan95.github.io/Sunrail/)
+
+## What changed in rc9
+
+- Open **Relays** to see K1–K4, what drives each output and which permissives are missing. Full WROOM and Heltec V3 have [thermostat, inverter and auxiliary settings](docs/Automation.md#relays-on-the-dashboard). Search Settings or jump to a category.
+- Enable [Modbus TCP](docs/Integrations.md#modbus-tcp) on any profile. Export the [OPC UA companion](docs/Integrations.md#optional-linux-companion) settings for a separate host. Both integrations are optional.
+- Both Heltec V3 images include [outbound Meshtastic reports](docs/Heltec.md#optional-onboard-meshtastic-reports) on the onboard SX1262. Enable only after configuring the receiving node and verifying the radio and antenna.
+- Upgrading **to** rc9 from an older release still takes the matching individual `.sru`. With rc9 running, the [updater](docs/Updates.md#install-an-update) can also select a matching image from the full release ZIP. Installed partitions stay intact.
 
 ## What changed in rc8
 
@@ -29,7 +36,7 @@
 |---|---|---|
 | **esp32-wroom-victron** (default) | Original ESP32-WROOM-32, 4 MiB | Victron VE.Direct HEX telemetry and guarded charger enable/disable. JBD and automation disabled. |
 | **esp32-wroom-full** | Original ESP32-WROOM-32, 4 MiB | Victron and wired JBD, energy totals, inverter scheduling, heater, two auxiliary outputs and two temperature inputs. Optional WROOM peripherals. |
-| **heltec-v3** | Heltec WiFi LoRa 32 V3, ESP32-S3, 8 MiB | Two wired UARTs, energy totals, OLED, inverter schedule, heater, two auxiliary outputs and shared temperature bus. Fixed pins. Radio idle. |
+| **heltec-v3** | Heltec WiFi LoRa 32 V3, ESP32-S3, 8 MiB | Two wired UARTs, energy totals, OLED, inverter schedule, heater, two auxiliary outputs and shared temperature bus. Fixed pins. Optional Meshtastic text reports. |
 | **esp32-c6-victron** | ESP32-C6-WROOM-1-N8, 8 MiB, no display | Passive VE.Direct TEXT by default. Select RX & TX for HEX polling and guarded charger switching on UART1. No JBD, relay or display drivers. |
 
 The full builds support guarded BMS FET commands and charger switching. Full-profile current-limit changes require a commissioned ceiling, a supported charger and a live four-cell BMS. Signed MQTT commands must be enabled separately. See [command scope](docs/Control.md) and [MQTT setup](docs/MQTT-Control.md). No general-purpose raw register writer is exposed.
@@ -68,7 +75,7 @@ Use **esp32-c6-victron** even though the C6 module also bears the WROOM name. Th
 2. After backup and with field wiring disconnected, choose **Upload** under the same environment. The DevKitC-1 has a USB-to-UART bridge and a native USB port. Use just one at a time. For a specific Windows port, replace COM5 in `pio run -e esp32-c6-victron -t upload --upload-port COM5`. Never force a chip mismatch.
 3. Open **Monitor** at 115200 baud. The firmware uses native USB when connected, otherwise UART0 on GPIO16/17. If you missed the initial credentials, send `RESET-LOGIN` with a newline to rotate them. See [first boot](#first-boot-and-updates).
 4. Power down before wiring the isolated VE.Direct link. Use two distinct pins from GPIO18–23 if remapping in Settings. Keep GPIO12/13 for native USB and GPIO9 for BOOT. Under **Settings → Serial connections → Victron mode**, choose **RX only** for passive broadcasts or **RX & TX** for HEX requests, then save and restart. RX only leaves TX undriven and disables charger commands. The first upgrade from rc3 resets the C6 UART pins to 18/19 and keeps network settings. Confirm charger identity and fresh data before enabling any writes.
-5. For a subsequent OTA update use **Sunrail-esp32-c6-victron.sru**. From rc5 onward, sign in at the normal device IP from the same subnet and open **Settings → Firmware & updates**. On rc3 or rc4, use the maintenance AP to install rc8. See [update instructions](docs/Updates.md).
+5. For a subsequent OTA update use **Sunrail-esp32-c6-victron.sru**. From rc5 onward, sign in at the normal device IP from the same subnet and open **Settings → Firmware & updates**. On rc3 or rc4, use the maintenance AP to install rc9. See [update instructions](docs/Updates.md).
 
 ## Hardware
 
@@ -105,6 +112,6 @@ See [Automatic beta releases](docs/Releases.md) for the test requirements, promo
 
 Edit the embedded web application in **web/index.html**. Run `python tools/demo.py` to create the isolated static preview under **_site/**. The public Pages workflow follows main. It cannot issue device commands. The hosted demo may differ from a local development build.
 
-The [field readers](docs/FieldBench.md) and [older Bluetooth and radio experiments](docs/Heltec.md) are separate references. The integrated BLE monitors are described in [Wireless](docs/Wireless.md). Meshtastic remains separate. No Sparkplug dependency is required.
+The [field readers](docs/FieldBench.md) and [older Bluetooth and radio experiments](docs/Heltec.md) are separate references. The integrated BLE monitors are described in [Wireless](docs/Wireless.md). No Sparkplug dependency is required.
 
 [MIT license](LICENSE)

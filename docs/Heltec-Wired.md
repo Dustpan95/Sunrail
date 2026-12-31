@@ -1,8 +1,8 @@
 # Sunrail • Heltec V3 wired controller
 
-The **WiFi LoRa 32 V3** profile targets ESP32-S3 with 8 MiB flash. Both serial links poll by default. Guarded writes require commissioning. Use the LAN dashboard to commission [command controls](Control.md) from rc6. From rc5 onward, [firmware updates](Updates.md#install-an-update) also work over normal Wi-Fi. With outputs off, sign in from the same subnet and select **Settings → Firmware & updates**. Choose `Sunrail-heltec-v3.sru`. Keep the maintenance AP for recovery. External meters, FRAM, discrete expansion and Modbus are unavailable on this profile.
+The **WiFi LoRa 32 V3** profile targets ESP32-S3 with 8 MiB flash. Both serial links poll by default. Guarded writes require commissioning. Use the LAN dashboard to commission [command controls](Control.md) from rc6. From rc5 onward, [firmware updates](Updates.md#install-an-update) also work over normal Wi-Fi. With outputs off, sign in from the same subnet and select **Settings → Firmware & updates**. Choose `Sunrail-heltec-v3.sru`. Keep the maintenance AP for recovery. [Modbus TCP](Integrations.md#modbus-tcp) is optional. External meters, FRAM and discrete expansion are unavailable on this profile.
 
-Run `pio run -e heltec-v3`. Disconnect any legacy MCP23017 and JBD Bluetooth dongle before converting. Keep the stock IPEX antenna. This build leaves the radio idle. Use the PDF for physical connections. Earlier firmware annotations, enclosure dimensions and assembly notes apply only to the revision shown there.
+Run `pio run -e heltec-v3`. Disconnect any legacy MCP23017 and JBD Bluetooth dongle before converting. Keep the stock IPEX antenna. The radio starts disabled. See [Meshtastic setup](Heltec.md#optional-onboard-meshtastic-reports) for the high-band board. Use the PDF for physical connections. Earlier firmware annotations, enclosure dimensions and assembly notes apply only to the revision shown there.
 
 [Wiring diagram and 1:1 mounting template (PDF)](wiring/Sunrail-V3-Wiring.pdf) · [Rev B enclosure and assembly guide](../enclosure/) · [Diagram source](wiring/draw.py)
 
