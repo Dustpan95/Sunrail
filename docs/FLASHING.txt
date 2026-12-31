@@ -13,9 +13,9 @@ settings, the bootloader and the partition table. Never use it for an
 existing installation whose settings you need to keep.
 
 For updates within this release line, check the running profile in Settings
-and use only its matching Sunrail-<profile>.sru file. On a C6 already running
-rc5 or later, sign in at the device IP from the same trusted subnet.
-For other profiles or an earlier C6, hold BOOT for three seconds after
+and use only its matching Sunrail-<profile>.sru file. On all four profiles
+already running rc5, sign in at the device IP from the same trusted subnet.
+For recovery or an earlier compatible build, hold BOOT for three seconds after
 startup and join the maintenance AP at http://192.168.4.1/.
 Newly built packages appear in .pio/build/<profile>/. The firmware folder
 in the ZIP is a build snapshot and does not change when you edit the code.

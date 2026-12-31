@@ -1,6 +1,6 @@
 ## C6 rc4 and rc5
 
-The ESP32-C6 Victron builds produced 1,401,248-byte and 1,405,568-byte SRU packages respectively, including the 48-byte envelope. The rc5 partition table matched rc4. The rc5 binary passed ESP image and SRU integrity checks. Dashboard simulations exercised mode changes with static addressing, LAN authorization, recovery AP upload, wrong profile, cancellation, pending boot and reconnect. No live OTA or field-wiring test is implied. The other board profiles retain their existing pin assignments, OTA identifiers and maintenance AP requirement.
+The ESP32-C6 Victron builds produced 1,401,248-byte and 1,405,568-byte SRU packages respectively, including the 48-byte envelope. The rc5 partition table matched rc4. The rc5 binary passed ESP image and SRU integrity checks. Dashboard simulations exercised mode changes with static addressing, LAN authorization, recovery AP upload, wrong profile, cancellation, pending boot and reconnect. No live OTA or field-wiring test is implied. The unified rc5 source extends LAN OTA to both WROOM targets and wired Heltec V3 while retaining their pin assignments, OTA identifiers and recovery AP. The byte counts above refer to the original local C6 packages.
 
 # Unified build verification
 

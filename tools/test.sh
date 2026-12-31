@@ -16,7 +16,9 @@ run() {
 run c6grant grant -DSUNRAIL_VICTRON -DSUNRAIL_C6
 if command -v node >/dev/null 2>&1 && node -e 'process.exit(typeof Blob === "undefined" ? 1 : 0)'; then
   node tests/rc4ui.js
-  node tests/rc5ui.js .pio/build/esp32-c6-victron/Sunrail-esp32-c6-victron.sru
+  for profile in esp32-wroom-victron esp32-wroom-full heltec-v3 esp32-c6-victron; do
+    node tests/rc5ui.js ".pio/build/$profile/Sunrail-$profile.sru" "$profile"
+  done
 fi
 run c6text rc4 -DSUNRAIL_VICTRON -DSUNRAIL_C6
 run c6ip ipv4 -DSUNRAIL_VICTRON -DSUNRAIL_C6
