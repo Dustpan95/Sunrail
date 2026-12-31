@@ -36,6 +36,12 @@ jobs:
           name: Sunrail-all-profiles
           path: dist/firmware/
           if-no-files-found: error
+      - name: Provide the verified C6 OTA package as a direct download
+        uses: actions/upload-artifact@v7
+        with:
+          path: dist/firmware/esp32-c6-victron/Sunrail-esp32-c6-victron.sru
+          archive: false
+          if-no-files-found: error
   backup:
     runs-on: ubuntu-latest
     steps:
