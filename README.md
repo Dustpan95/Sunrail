@@ -1,10 +1,16 @@
 # Sunrail
 
-**0.8.0-rc6** · One PlatformIO project for four solar gateway configurations. Each build embeds the dashboard, Wi-Fi setup, configurable NTP, MQTT, diagnostics and an OTA receiver. All four profiles compile and support [updates over normal Wi-Fi](docs/Updates.md#install-an-update) from rc5 onward. Physical commissioning remains open.
+**0.8.0-rc7** · One PlatformIO project for four solar gateway configurations. Each build embeds the dashboard, Wi-Fi setup, configurable NTP, MQTT, diagnostics and an OTA receiver. All four profiles compile and support [updates over normal Wi-Fi](docs/Updates.md#install-an-update) from rc5 onward. Physical commissioning remains open.
 
 [Windows and ESP32 backup](WINDOWS.md) · [Pin maps](#hardware) · [Validation](VERIFICATION.md) · [Simulated dashboard on main](https://dustpan95.github.io/Sunrail/)
 
-## What changed in rc6
+## What changed in rc7
+
+- **Settings → Victron settings → Read from charger** opens the [SmartSolar 100/30 editor](docs/Victron.md) for PID A056, firmware 1.74. Review the current and proposed values for the charge curve, timing, temperature and supported virtual load or lighting functions. Named presets stay in this browser. Only an explicit charger save sends changes.
+- The C6 and WROOM Victron-only profiles can now set the persistent charge limit over the LAN without a JBD. Set the ceiling in **Command permissions** first. Full profiles keep their four-cell BMS checks. The local editor does not add any MQTT commands.
+- The [API and coverage table](docs/Victron.md#coverage-and-constraints) list the register mappings, units, checks and VictronConnect-only functions. Keep the existing admin login and use RX & TX on the C6. No physical commissioning of RC7 is claimed.
+
+## Retained from rc6
 
 - Open the device IP or its `.local` address from the same trusted subnet. Sign in as **admin** as usual. In **Settings** you can change credentials, routing, UART mode, control permissions, schedules, automation and broker trust. Use the controls available on your board from the dashboard or [local HTTP API](docs/Telemetry.md#local-api). BOOT is only needed for physical recovery. Anyone with the admin credentials on this subnet can operate supported equipment. Keep this HTTP service off the public internet.
 - A board running rc5 can install rc6 over [normal Wi-Fi](docs/Updates.md#install-an-update). Use its exact profile package. Credentials, static IP, C6 duplex selection and pin assignments remain in NVS. RX-only mode stays passive. The two WROOM profiles and wired Heltec V3 retain their own I/O and command limits.
@@ -19,7 +25,7 @@
 | **heltec-v3** | Heltec WiFi LoRa 32 V3, ESP32-S3, 8 MiB | Two wired UARTs, energy totals, OLED, inverter schedule, heater, two auxiliary outputs and shared temperature bus. Fixed pins. Radio idle. |
 | **esp32-c6-victron** | ESP32-C6-WROOM-1-N8, 8 MiB, no display | Passive VE.Direct TEXT by default. Select RX & TX for HEX polling and guarded charger switching on UART1. No JBD, relay or display drivers. |
 
-The full builds support guarded BMS FET commands and charger switching. Current-limit changes require a commissioned ceiling, a supported charger and a live four-cell BMS. Signed MQTT commands must be enabled separately. See [command scope](docs/Control.md) and [MQTT setup](docs/MQTT-Control.md). No general-purpose raw register writer is exposed.
+The full builds support guarded BMS FET commands and charger switching. Full-profile current-limit changes require a commissioned ceiling, a supported charger and a live four-cell BMS. Signed MQTT commands must be enabled separately. See [command scope](docs/Control.md) and [MQTT setup](docs/MQTT-Control.md). No general-purpose raw register writer is exposed.
 
 ## Open in VS Code
 
@@ -55,7 +61,7 @@ Use **esp32-c6-victron** even though the C6 module also bears the WROOM name. Th
 2. After backup and with field wiring disconnected, choose **Upload** under the same environment. The DevKitC-1 has a USB-to-UART bridge and a native USB port. Use just one at a time. For a specific Windows port, replace COM5 in `pio run -e esp32-c6-victron -t upload --upload-port COM5`. Never force a chip mismatch.
 3. Open **Monitor** at 115200 baud. The firmware uses native USB when connected, otherwise UART0 on GPIO16/17. If you missed the initial credentials, send `RESET-LOGIN` with a newline to rotate them. See [first boot](#first-boot-and-updates).
 4. Power down before wiring the isolated VE.Direct link. Use two distinct pins from GPIO18–23 if remapping in Settings. Keep GPIO12/13 for native USB and GPIO9 for BOOT. Under **Settings → Serial connections → Victron mode**, choose **RX only** for passive broadcasts or **RX & TX** for HEX requests, then save and restart. RX only leaves TX undriven and disables charger commands. The first upgrade from rc3 resets the C6 UART pins to 18/19 and keeps network settings. Confirm charger identity and fresh data before enabling any writes.
-5. For a subsequent OTA update use **Sunrail-esp32-c6-victron.sru**. From rc5 onward, sign in at the normal device IP from the same subnet and open **Settings → Firmware & updates**. On rc3 or rc4, use the maintenance AP to install rc6. See [update instructions](docs/Updates.md).
+5. For a subsequent OTA update use **Sunrail-esp32-c6-victron.sru**. From rc5 onward, sign in at the normal device IP from the same subnet and open **Settings → Firmware & updates**. On rc3 or rc4, use the maintenance AP to install rc7. See [update instructions](docs/Updates.md).
 
 ## Hardware
 

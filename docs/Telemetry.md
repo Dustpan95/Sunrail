@@ -81,6 +81,10 @@ An unexpected flag 1 or 2 on an optional GET remains visible and suspends that I
 
 From rc6, use the existing HTTP Basic login as **admin** on the gateway's own subnet at its IP, advertised node name or .local name. HTTP is unencrypted. Keep the network trusted and the gateway off the public internet. All requests require authentication. Browser requests must use the device origin. A native client may omit Origin for ordinary API requests. LAN OTA requires a matching Origin. The maintenance AP is available for recovery. Automatic setup mode cannot operate equipment.
 
+### SmartSolar editor
+
+RC7 adds [GET and POST /api/victron](Victron.md#http-api) on all four profiles. A read starts a fresh snapshot. A separate POST with a valid command challenge submits an explicit set of named changes. Check the transaction result and verified values before doing anything else. The editor is local HTTP only.
+
 ### Read operations
 
 | Path | Body |
@@ -109,4 +113,4 @@ HTTP 202 starts checks. Only the subsequent `control.status` reports the outcome
 
 POST /api/output accepts a commissioned `victron.limit.N`, supported BMS, inverter, heater, alarm or auxiliary operation in `op` and the numeric `challenge` under the same local access checks. Local operator commands include `plant.ack` and `plant.reset`. No general-purpose equipment writer is exposed. It uses a different challenge from MQTT. Check `control.bms_status`, `b.fets` and `d.relay` after submission. With BMS polling enabled, `b.model` is the last queried hardware name when available. A new identity check is mandatory before switching.
 
-The [operation table](MQTT-Control.md) applies to both device control surfaces. Check `control.status` and `v.limit_a` after a current change. The MQTT control announcement adds `limit_cap_a`. HTTP configuration uses `limitCap`, `schedule`, `offMinute`, `onMinute` and `restartSoc`. Times are local minutes from midnight (0–1439), with distinct endpoints. The restart threshold is 1–100 percent. The live diagnostics relay object reports `schedule`, `schedule_state`, `restart_pending`, `off_minute`, `on_minute`, `restart_soc` and, when enabled, `synced`. This flag records a valid sync this boot, including offline holdover. See [schedule behavior](Control.md#daily-inverter-schedule).
+The [operation table](MQTT-Control.md) applies to the existing shared operations. The new editor never accepts MQTT requests. Check `control.status` and `v.limit_a` after a current change. The MQTT control announcement adds `limit_cap_a`. HTTP configuration uses `limitCap`, `schedule`, `offMinute`, `onMinute` and `restartSoc`. Times are local minutes from midnight (0–1439), with distinct endpoints. The restart threshold is 1–100 percent. The live diagnostics relay object reports `schedule`, `schedule_state`, `restart_pending`, `off_minute`, `on_minute`, `restart_soc` and, when enabled, `synced`. This flag records a valid sync this boot, including offline holdover. See [schedule behavior](Control.md#daily-inverter-schedule).

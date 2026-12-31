@@ -1,5 +1,11 @@
 # Sunrail regression testing
 
+## RC7 editor coverage
+
+Run the existing full suite below. For a quick browser check before building images, run `python3 tests/profiles_ui.py --editor-smoke` with Playwright and Chromium installed. The full workflow also tests foreign OTA files.
+
+[The simulated MPPT](../tests/ve_settings.cpp) exercises the production HTTP routes, scheduler and checksum parser with a fake UART. It checks unsupported keys and capabilities, a replacement controller, stale snapshots, explicit chemistry, current ceiling, a missing temperature, scaled signed and unsigned values, reserved load bits, clock and light events, manual equalization stages, partial rejection, lost SET replies, contradictory readback, link loss, replay and read-only reconnection. C6 and WROOM Victron-only cover a standalone battery. Full WROOM and wired V3 use a simulated four-cell JBD. This is software verification. It cannot establish register availability or writable ranges on a particular unit.
+
 ## RC6 regression coverage
 
 Run `sh tools/test.sh` after building all four profiles, followed by the Chromium checks from the Firmware workflow. The HTTP harness compiles the production routes against fake sockets, a test login and in-memory storage. It checks origin, subnet, header, admin rotation, static IP, command permissions, fallback limits and cancellation on disconnect. Browser fixtures exercise the embedded dashboard and command challenges. All UART writes during tests go to simulated ports.

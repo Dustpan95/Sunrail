@@ -1,6 +1,6 @@
 # Charger, BMS and inverter control
 
-Sunrail keeps writes off during ordinary monitoring. Operators can sign in on the same trusted LAN, use the recovery AP or explicitly enable [signed MQTT requests](MQTT-Control.md). Allowed writes cover the Victron software switch and maximum charge current, JBD charge and discharge FETs, and a separate inverter relay. Protection thresholds, chemistry, calibration and factory-mode programming remain outside this interface.
+Sunrail keeps writes off during ordinary monitoring. Operators can sign in on the same trusted LAN, use the recovery AP or explicitly enable [signed MQTT requests](MQTT-Control.md). The [RC7 SmartSolar editor](Victron.md) covers local charger configuration on the A056 running 1.74. Separate commands cover the charger switch, full-profile charge limit, JBD FETs and inverter relay. Battery protection programming, calibration and factory-mode programming stay outside this interface.
 
 **Bench candidate.** Test with an isolated interface on a supervised spare system. Keep independent protection, a way to check and restore the charger locally, and sufficient battery reserve. Disabling charging can deplete a battery supplying an inverter. The software switch does not isolate PV or battery terminals. Closing the dashboard or leaving maintenance does not undo a command.
 
@@ -43,6 +43,8 @@ At 0.75 A idle and 12.8 V, three hours saves at most 2.25 Ah or 28.8 Wh per ordi
 
 ## Device settings
 
+Use the [settings editor](Victron.md) for the local A056 curve, temperature, current and timer controls. Charger-only builds require a ceiling for maximum current but have no JBD checks. The older whole-amp command below remains restricted to full profiles.
+
 - **Maximum charge current** uses [Victron HEX](https://www.victronenergy.com/upload/documents/BlueSolar-HEX-protocol.pdf) register 0xEDF0, unsigned little-endian tenths of an amp. Set a ceiling in Command permissions on the local dashboard, from 1 to 30 whole amps for a commissioned 100/30. Zero locks editing. Saving the ceiling never writes to the charger or changes its existing limit. Choose a value appropriate to the actual battery, conductors and installation. MQTT additionally needs charger write permission.
 - The operator requests a whole-amp limit up to that ceiling. Sunrail checks identity, firmware, mask, mode, state, charger error, standalone network mode (0x200E equals zero) and fresh four-cell battery charge permission. It reads the existing value, skips unchanged settings and checks a matching SET followed by independent GET. Unconfirmed data is invalidated. Leave at least 60 seconds between actual writes. The charger stores this value in flash. Never run periodic writes or a feedback loop against it.
 - **Battery switches** offers individual FETs plus Charge only (charge ON, discharge OFF), Discharge only (charge OFF, discharge ON) and Both on. These paired requests set both bits in one E1 transaction and require fresh identity, protection checks and status verification. They can disconnect the gateway or energize loads. Use an independent recovery method. No preset writes battery EEPROM or overrides active protection.
@@ -51,7 +53,7 @@ At 0.75 A idle and 12.8 V, three hours saves at most 2.25 Ah or 28.8 Wh per ordi
 
 Read [Build](Build.md). The ESP32 may already connect battery negative to inverter negative through USB and a non-isolated BMS UART. Determine the reference of every interface from the exact hardware documents. Verify isolation with all energy sources disconnected. A non-isolated 12 V to 5 V buck can create the same path. Use an isolated BMS interface when the UART references B− and the gateway supply references C− or P−. Isolate VE.Direct separately. Never rely on a small signal ground to carry load current.
 
-Verify the controller identity and firmware under Diagnostics. Switching recognizes product IDs 0xA056, 0xA07E and 0xA058 with firmware 1.44 or later. Limit writes require a full build, a live compatible BMS, a commissioned ceiling and ID 0xA056 or 0xA07E. Other devices remain telemetry-only. Use a standalone controller with normal VE.Direct serial pin functions. Do not change an existing interlock to make a command work.
+Verify the controller identity and firmware under Diagnostics. Switching recognizes product IDs 0xA056, 0xA07E and 0xA058 with firmware 1.44 or later. The legacy whole-amp command requires a full build, a live compatible BMS, a commissioned ceiling and ID 0xA056 or 0xA07E. Other devices remain telemetry-only. Use a standalone controller with normal VE.Direct serial pin functions. Do not change an existing interlock to make a command work.
 
 ## Operate a commissioned gateway
 

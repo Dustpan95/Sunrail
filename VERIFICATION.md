@@ -1,3 +1,7 @@
+# RC7 verification scope
+
+The [RC7 test procedure](docs/Testing.md#rc7-editor-coverage) uses isolated simulated devices. [Coverage and restrictions](docs/Victron.md) apply to the SmartSolar 100/30 A056 on 1.74. The reported working physical C6 installation used RC6. No RC7 installation or live charger writes were performed as part of development.
+
 ## C6 rc4 and rc5
 
 The ESP32-C6 Victron builds produced 1,401,248-byte and 1,405,568-byte SRU packages respectively, including the 48-byte envelope. The rc5 partition table matched rc4. The rc5 binary passed ESP image and SRU integrity checks. Dashboard simulations exercised mode changes with static addressing, LAN authorization, recovery AP upload, wrong profile, cancellation, pending boot and reconnect. No live OTA or field-wiring test is implied. The unified rc5 source extends LAN OTA to both WROOM targets and wired Heltec V3 while retaining their pin assignments, OTA identifiers and recovery AP. The byte counts above refer to the original local C6 packages.

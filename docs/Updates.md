@@ -32,7 +32,9 @@ Full WROOM retains the original `sunrail/config` record. Classic WROOM Victron-o
 
 A change of Wi-Fi network or broker endpoint (including port) requires re-entering the corresponding password or explicitly clearing it if one was saved. This avoids sending an old password to a new destination.
 
-## Local administration in rc6
+## Local administration from rc6
+
+RC7 adds [Victron settings](Victron.md). A gateway configuration save restarts Sunrail, whereas a charger settings save targets only the connected controller. The C6 and WROOM Victron-only builds store the local ceiling separately so that RC6 still reads its original zero limit field.
 
 Sign in as **admin** at the normal device IP from its trusted subnet. Use Settings to change the admin password or setup AP key, broker trust and destinations, command permissions, supported outputs and automation. A configuration save or CA replacement restarts Sunrail. Changing the admin password takes effect after reboot. Blank password fields retain saved credentials for unchanged destinations. USB credential recovery is still available if you lose the login.
 
@@ -50,7 +52,7 @@ The dashboard requests a single-use authorization tied to the client address, fi
 
 ### Maintenance AP on all boards
 
-Use this path to install rc6 on compatible pre-rc5 firmware or recover local access. Boards without a compatible OTA receiver still require initial USB installation.
+Use this path to install rc7 on compatible pre-rc5 firmware or recover local access. Boards without a compatible OTA receiver still require initial USB installation.
 
 1. Ensure stable power. After startup, hold the board's **BOOT** button (GPIO9 on the C6, GPIO0 on the other boards) for three seconds and release. Holding BOOT during reset can enter serial download mode. Maintenance disconnects normal Wi-Fi and MQTT. Expect telemetry gaps.
 2. Join the setup AP, log in at **http://192.168.4.1/** and open **Settings → Firmware & updates**. Select the .sru file and choose **Verify and install**. The maintenance window lasts ten minutes. Normal LAN uploads are disabled during maintenance.
