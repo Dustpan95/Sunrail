@@ -27,10 +27,13 @@ int main(){
   for(bool mode:{true,false}){
     next.write(j.to<JsonObject>());
     j["veDuplex"]=mode;
-    assert(next.read(j.as<JsonObject>()) && next.store());
+    // ArduinoJson can reference the source Config strings until the edit is read.
+    Config edited=next;
+    assert(edited.read(j.as<JsonObject>()) && edited.store());
     Config reboot;
     assert(reboot.load() && reboot.lan.same(next.lan) && reboot.veDuplex==mode);
     assert(!strcmp(reboot.wifiKey,"example123"));
+    next=reboot;
   }
   Acquisition a;
   const String good=frame("\r\nPID\t0xA056\r\nFW\t164\r\nV\t13567\r\nI\t5500\r\nVPV\t22500\r\nPPV\t81\r\nCS\t3\r\nERR\t0\r\nMPPT\t2\r\nH20\t43");
