@@ -1151,7 +1151,7 @@
         $("#automationSummary").hidden = chargerOnly(d.profile);
         $("#automationSummary").innerHTML=d.heltec && !d.wired ? inputPanel(d.inputs) : plantStatus();
         $("#cells").innerHTML = solo ?
-          '<div class="box"><h2>VE.Direct HEX</h2>' +
+          '<div class="box"><h2>VE.Direct ' + (d.veDuplex===false?"TEXT · RX only":"HEX") + '</h2>' +
           line("Controller",model(d.pid) || (d.pid ? hex(d.pid) : "Identifying")) +
           line("Link",v.ok ? "Receiving" : "Waiting") +
           line("Frames",d.ve.frames || 0) + line("Timeouts",d.ve.timeouts || 0) +
@@ -1280,6 +1280,15 @@
         );
       }
       function historyView() {
+        if(data?.d?.veDuplex===false) {
+          const v=data.v;
+          view.innerHTML='<div class="box"><h2>Solar yield · RX only</h2>'+
+            line("Today",num(v.today_kwh,"kWh",2))+line("Peak today",num(v.peak_w,"W",0))+
+            line("Yesterday",num(v.yesterday_kwh,"kWh",2))+line("Peak yesterday",num(v.yesterday_peak_w,"W",0))+
+            line("User total",num(v.user_kwh,"kWh",2))+
+            '<p class="mt">RX only shows the values broadcast by your charger. To request the 31-day history, connect the return wire and select RX &amp; TX.</p></div>';
+          return;
+        }
         let t = H.total || {},
           a = H.days;
         view.innerHTML =
@@ -1376,7 +1385,7 @@
         let checks = [];
         if (!v.ok)
           checks.push(
-            d.profile==="esp32-c6-victron" ? "Check the VE.Direct UART1 pins in Settings. Defaults are GPIO20 RX and GPIO21 TX. Check both isolator supplies and normal serial mode." :
+            d.profile==="esp32-c6-victron" ? "Check UART1 in Settings. GPIO18 receives the charger TX signal by default. RX & TX also needs GPIO19 wired to charger RX. Check level shifting and normal serial mode." :
             d.heltec ? "Check 19200 8N1, both isolator supplies and VE.Direct normal serial mode. Heltec RX is GPIO4 and TX is GPIO5." :
             "VE.Direct is missing required readings. Verify 19200 8N1, RX/TX direction, both isolator supplies and normal serial mode in VictronConnect.",
           );
@@ -1883,6 +1892,10 @@
         const wrap = $("#chargerControl");
         if (!wrap || flashing) return;
         const {v, d, control: c = {}} = data;
+        if(d.veDuplex===false) {
+          wrap.innerHTML='<h2>Charger control</h2><p>RX only is active. Polling and charger commands are disabled.</p>';
+          return;
+        }
         const known = v.ok && [1, 4].includes(v.mode);
         const armed = demo || (d.maintenance && d.ap && !d.pending && !!c.challenge);
         const enabled = known && v.mode === 1;
@@ -2305,7 +2318,9 @@
           (!C.bms ? "Read only without live four-cell BMS monitoring." : C.limitCap ? 'Ceiling '+C.limitCap+' A. Writes persist in charger flash. Use only for occasional changes.'
             : 'Locked. Set a ceiling in Command permissions to allow changes.') +
           '</p></div>'+'<div id="outputControl"></div>'+toolsUI()+'<form class="mt">' + stationFields +
-          '<p>Publishes to <code id="sample"></code> and sibling topics. Signed commands are optional. Use an isolated broker and per-device permissions.</p></div><div class="box mt"><h2>Serial connections</h2><p class="mt">'+(C.wired?"Fixed Heltec V3 pin assignments. Remove the JBD Bluetooth adapter before wiring.":C.profile==="esp32-c6-victron"?"UART1 uses GPIO20 RX and GPIO21 TX by default. Choose distinct pins from GPIO18 to GPIO23. Keep both console ports free.":chargerOnly(C.profile)?"Select two distinct VE.Direct GPIOs. This build reserves 26 and 27 for the inactive JBD link.":"Select four distinct ESP32 GPIOs.")+' Match the wiring before saving. Serial settings do not change battery or charger limits.</p><div class="inputs">' +
+          '<p>Publishes to <code id="sample"></code> and sibling topics. Signed commands are optional. Use an isolated broker and per-device permissions.</p></div><div class="box mt"><h2>Serial connections</h2><p class="mt">'+(C.wired?"Fixed Heltec V3 pin assignments. Remove the JBD Bluetooth adapter before wiring.":C.profile==="esp32-c6-victron"?"UART1 defaults to GPIO18 RX and GPIO19 TX. Use a level shifter. RX only listens for TEXT broadcasts. RX &amp; TX polls HEX registers and needs a return wire.":chargerOnly(C.profile)?"Select two distinct VE.Direct GPIOs. This build reserves 26 and 27 for the inactive JBD link.":"Select four distinct ESP32 GPIOs.")+' Match the wiring before saving. Serial settings do not change battery or charger limits.</p><div class="inputs">' +
+          (C.profile==="esp32-c6-victron" ?
+            '<label>Victron mode<select name="veDuplex"><option value="rx"'+(!C.veDuplex?' selected':'')+'>RX only</option><option value="both"'+(C.veDuplex?' selected':'')+'>RX &amp; TX</option></select></label>' : '') +
           field("VE.Direct RX · 19200", "vrx", 0, "pin") +
           field("VE.Direct TX", "vtx", 0, "pin") +
           field("JBD RX · 9600", "brx", 0, "pin") +
@@ -2337,6 +2352,16 @@
           '</button><button type="button" id="cancel">Discard changes</button></div></form>'+'<div id="fw" class="box mt"></div>';
         let f = $("form");
         bindIp(f);
+        if(f.elements.veDuplex){
+          const mode=f.elements.veDuplex;
+          mode.onchange=()=>{
+            const rxOnly=mode.value!=="both";
+            f.elements.vtx.closest("label").hidden=rxOnly;
+            f.elements.veWrite.disabled=rxOnly;
+            if(rxOnly)f.elements.veWrite.checked=false;
+          };
+          mode.onchange();
+        }
         bindTools();
         if(C.wired)$("#journal")?.remove();
         if(C.profile==="esp32-wroom-full"){
@@ -2344,7 +2369,7 @@
           if(h)h.insertAdjacentHTML("beforeend",'<p>Heater permissive · GPIO13. An open switch blocks heat. Close to GND to permit Auto.</p>');
         }
         if(chargerOnly(C.profile)){
-          $("#chargerControl").insertAdjacentHTML("beforebegin",'<div class="box"><h2>'+(C.profile==="esp32-c6-victron"?"ESP32-C6":"ESP32-WROOM")+' · Victron only</h2><p>Only the charger UART is active. This profile supports guarded charger on/off commands. Charge current limits require a full build and live BMS.</p></div>');
+          $("#chargerControl").insertAdjacentHTML("beforebegin",'<div class="box"><h2>'+(C.profile==="esp32-c6-victron"?"ESP32-C6":"ESP32-WROOM")+' · Victron only</h2><p>Only the charger UART is active. Switching the charger requires a two-way link and separate permission. Charge current limits require a full build and live BMS.</p></div>');
           $("#outputControl").hidden=true;
           $("#p_tls").closest("details").querySelector("summary").textContent="Broker security";
           $("#p_tls").closest("details").querySelector("p").textContent="MQTT TLS requires a trusted CA and a valid clock.";
@@ -2434,6 +2459,7 @@
           }
           let a = Object.fromEntries(new FormData(f));
           if(C.profile)a.profile=C.profile;
+          if(C.profile==="esp32-c6-victron")a.veDuplex=a.veDuplex==="both";
           if (demo) a.ssid = f.elements.ssid.value;
           const ipError=checkIp(a);
           if(ipError)return toast(ipError);

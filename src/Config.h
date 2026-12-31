@@ -41,7 +41,8 @@ struct Config {
     return true;
   }
 #elif defined(SUNRAIL_C6)
-  int vrx=20, vtx=21, brx=-1, btx=-1;
+  int vrx=18, vtx=19, brx=-1, btx=-1;
+  bool veDuplex=false;
 #else
   int vrx = 16, vtx = 17, brx = 26, btx = 27;
 #endif
@@ -106,6 +107,9 @@ struct Config {
     o["onMinute"] = onMinute;
     o["restartSoc"] = restartSoc;
     o["limitCap"] = limitCap;
+#ifdef SUNRAIL_C6
+    o["veDuplex"]=veDuplex;
+#endif
     o["vrx"] = vrx;
     o["vtx"] = vtx;
     o["brx"] = brx;
@@ -257,6 +261,11 @@ struct Config {
         plant.probes || plant.modbus || plant.ackRegister || plant.auxRemote) return false;
 #endif
 #ifdef SUNRAIL_C6
+    if(o.containsKey("veDuplex")) {
+      if(!o["veDuplex"].is<bool>()) return false;
+      veDuplex=o["veDuplex"].as<bool>();
+    }
+    if(!veDuplex) veWrite=false;
     // These six header pins avoid flash, USB, UART0, BOOT and JTAG.
     if (!o["vrx"].is<int>() || !o["vtx"].is<int>() ||
         vrx<18 || vrx>23 || vtx<18 || vtx>23 || vrx==vtx ||
@@ -396,6 +405,15 @@ struct Config {
       doc["brx"]=6;doc["btx"]=7;doc["bms"]=false;
       doc["relayPin"]=47;doc["relayLow"]=true;
       if(doc["relayMode"]!=0 || doc["remote"]==true || doc.overflowed())return false;
+    }
+#endif
+#ifdef SUNRAIL_C6
+    // rc3 doesn't have a mode field. Migrate in RAM only, even on trial boot.
+    // Never write the previous NVS record before the user explicitly saves.
+    if (!doc.containsKey("veDuplex")) {
+      doc["vrx"]=18; doc["vtx"]=19;
+      doc["veDuplex"]=false;
+      if (doc.overflowed()) return false;
     }
 #endif
     if (!next.read(doc.as<JsonObject>()))return false;

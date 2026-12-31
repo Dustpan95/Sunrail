@@ -13,7 +13,7 @@ with sync_playwright() as pw:
         wired=chip==9
         c6=chip==13
         full=not name.endswith("victron")
-        pins=(4,5,6,7) if wired else (20,21,-1,-1) if c6 else (16,17,26,27)
+        pins=(4,5,6,7) if wired else (18,19,-1,-1) if c6 else (16,17,26,27)
         stored={}
         page=br.new_page(viewport={"width":390,"height":810})
         errors,saves,posts=[],[],[]
@@ -70,12 +70,14 @@ with sync_playwright() as pw:
             assert "ESP32-C6" in page.locator("body").inner_text()
             for k in ["vrx","vtx"]:
                 assert page.locator(f"[name={k}] option").all_text_contents()==[str(i) for i in range(18,24)]
-            page.select_option("[name=vrx]","21")
+            assert page.input_value("[name=veDuplex]")=="rx"
+            page.select_option("[name=veDuplex]","both")
+            page.select_option("[name=vrx]","19")
             page.click("form [type=submit]")
             page.wait_for_function('document.querySelector("#toast").textContent.includes("different GPIOs")')
             assert not posts
             page.select_option("[name=vtx]","22")
-            pins=(21,22,-1,-1)
+            pins=(19,22,-1,-1)
         assert page.input_value("[name=ipMode]")=="dhcp"
         assert not page.is_visible("#ipFields")
         page.select_option("[name=ipMode]","static")
@@ -108,6 +110,7 @@ with sync_playwright() as pw:
         assert not errors and posts==["config"],(errors,posts,page.locator("#toast").text_content())
         obj=saves[0]
         assert obj["profile"]==name and obj["name"]=="Station" and obj["bms"]==full
+        if c6: assert obj["veDuplex"] is True
         assert [obj[k] for k in ("vrx","vtx","brx","btx")]==list(pins)
         assert not any(obj[k] for k in ("bmsWrite","veWrite","remote","relayMode","relayWrite","limitCap"))
         assert not obj["plant"]["heater"] and not obj["plant"]["probes"]

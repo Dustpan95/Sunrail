@@ -13,7 +13,7 @@
 #error "WROOM profiles require the original ESP32."
 #endif
 namespace sunrail {
-constexpr char Version[] = "0.8.0-rc3";
+constexpr char Version[] = "0.8.0-rc4";
 #ifdef SUNRAIL_C6
 constexpr int BootPin=9;
 #else

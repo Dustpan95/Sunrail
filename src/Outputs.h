@@ -129,6 +129,9 @@ enum class Outcome { Rejected, Accepted, Output, Read, PlantCommand };
 inline Outcome dispatch(const char *op, const Config &cfg, Acquisition &bus,
                         Relay &relay, bool mqtt) {
   if (mqtt && !cfg.remote) return Outcome::Rejected;
+#ifdef SUNRAIL_C6
+  if (bus.receiveOnly && strcmp(op,"victron.read")) return Outcome::Rejected;
+#endif
 #ifdef SUNRAIL_VICTRON
   if (strcmp(op,"victron.enable") && strcmp(op,"victron.disable") &&
       strcmp(op,"victron.read")) return Outcome::Rejected;

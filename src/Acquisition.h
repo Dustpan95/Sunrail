@@ -2,6 +2,9 @@
 #include <Arduino.h>
 #include <ArduinoJson.h>
 #include "Registers.h"
+#ifdef SUNRAIL_C6
+#include "VeText.h"
+#endif
 #include "BuildProfile.h"
 
 // UART0 remains the local serial bridge. The C6 has only two HP UARTs.
@@ -56,6 +59,30 @@ struct Acquisition {
         samples[j].at = uptimeMs();
       }
   }
+#ifdef SUNRAIL_C6
+  bool receiveOnly=true;
+  sunrail::VeText text;
+  void listenText(){
+    while(victronPort().available()){
+      const int r=text.feed(victronPort().read());
+      if(r<0) ++ve.bad;
+      if(r!=1) continue;
+      const auto &b=text.block;
+      if(b.pid && b.pid!=product) {
+        if(product) for(auto &s:samples) s=Sample{};
+        product=b.pid; firmware=0;
+      }
+      if(b.fw) firmware=b.fw;
+      if(!b.seen) continue;
+      ve.good();
+      for(int i=0;i<17;++i) if(b.seen & (1u<<i)) {
+        const int scale=(i==0 || i==3 || i==4) ? 1000 :
+                        (i==11 || i==13 || i==16) ? 100 : 1;
+        samples[i]={double(b.raw[i])/scale,ve.last,0};
+      }
+    }
+  }
+#endif
   Hex decoder;
   Jbd parser;
   Pack pack;
@@ -207,6 +234,13 @@ struct Acquisition {
 #else
     fet.valid(uptimeMs(), armed && bmsEnabled);
     tickBattery(bmsEnabled, millis());
+#endif
+#ifdef SUNRAIL_C6
+    if(receiveOnly) {
+      control.valid(uptimeMs(),false);
+      listenText();
+      return; // no requests, identification, history polling or writes
+    }
 #endif
     control.valid(uptimeMs(), armed);
     while (victronPort().available()) {

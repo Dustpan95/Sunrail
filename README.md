@@ -1,6 +1,6 @@
 # Sunrail
 
-**0.8.0-rc3** · One PlatformIO project for four solar gateway configurations. Each build embeds the dashboard, Wi-Fi setup, configurable NTP, MQTT, diagnostics and an OTA receiver. This release candidate has been compiled and tested in simulation. Physical commissioning remains open.
+**0.8.0-rc4** · One PlatformIO project for four solar gateway configurations. Each build embeds the dashboard, Wi-Fi setup, configurable NTP, MQTT, diagnostics and an OTA receiver. The C6 firmware has been compiled and its dashboard tested with simulated inputs. Physical commissioning remains open.
 
 [Windows and ESP32 backup](WINDOWS.md) · [Pin maps](#hardware) · [Validation](VERIFICATION.md) · [Simulated dashboard on main](https://dustpan95.github.io/Sunrail/)
 
@@ -11,7 +11,7 @@
 | **esp32-wroom-victron** (default) | Original ESP32-WROOM-32, 4 MiB | Victron VE.Direct HEX telemetry and guarded charger enable/disable. JBD and automation disabled. |
 | **esp32-wroom-full** | Original ESP32-WROOM-32, 4 MiB | Victron and wired JBD, energy totals, inverter scheduling, heater, two auxiliary outputs and two temperature inputs. Optional WROOM peripherals. |
 | **heltec-v3** | Heltec WiFi LoRa 32 V3, ESP32-S3, 8 MiB | Two wired UARTs, energy totals, OLED, inverter schedule, heater, two auxiliary outputs and shared temperature bus. Fixed pins. Radio idle. |
-| **esp32-c6-victron** | ESP32-C6-WROOM-1-N8, 8 MiB, no display | Victron VE.Direct HEX telemetry and guarded charger enable/disable over UART1. No JBD, relay or display drivers. |
+| **esp32-c6-victron** | ESP32-C6-WROOM-1-N8, 8 MiB, no display | Passive VE.Direct TEXT by default. Select RX & TX for HEX polling and guarded charger switching on UART1. No JBD, relay or display drivers. |
 
 The full builds support guarded BMS FET commands and charger switching. Current-limit changes require a commissioned ceiling, a supported charger and a live four-cell BMS. Signed MQTT commands must be enabled separately. See [command scope](docs/Control.md) and [MQTT setup](docs/MQTT-Control.md). No general-purpose raw register writer is exposed.
 
@@ -43,12 +43,12 @@ A bare `pio run` builds the **classic ESP32-WROOM** charger-only environment. To
 
 ## ESP32-C6-WROOM-1-N8 quick start
 
-Use **esp32-c6-victron** even though the C6 module also bears the WROOM name. This target uses the [ESP32-C6-DevKitC-1](https://docs.espressif.com/projects/esp-dev-kits/en/latest/esp32c6/esp32-c6-devkitc-1/user_guide.html) layout, 8 MiB flash and two 0x330000-byte OTA slots. Check the carrier exposes GPIO20 and GPIO21. The C6 uses pioarduino 55.03.36 with Arduino-ESP32 3.3.6. Leave time and disk space for the separate RISC-V toolchain on first build. Use Python 3.12 and Git on PATH.
+Use **esp32-c6-victron** even though the C6 module also bears the WROOM name. This target uses the [ESP32-C6-DevKitC-1](https://docs.espressif.com/projects/esp-dev-kits/en/latest/esp32c6/esp32-c6-devkitc-1/user_guide.html) layout, 8 MiB flash and two 0x330000-byte OTA slots. Check the carrier exposes GPIO18 (RX) and GPIO19 (optional TX). The C6 uses pioarduino 55.03.36 with Arduino-ESP32 3.3.6. Leave time and disk space for the separate RISC-V toolchain on first build. Use Python 3.12 and Git on PATH.
 
 1. In PlatformIO, expand **Project Tasks → esp32-c6-victron → General** and select **Build**. Check the log shows ESP32C6, 8 MB flash and the correct environment.
 2. After backup and with field wiring disconnected, choose **Upload** under the same environment. The DevKitC-1 has a USB-to-UART bridge and a native USB port. Use just one at a time. For a specific Windows port, replace COM5 in `pio run -e esp32-c6-victron -t upload --upload-port COM5`. Never force a chip mismatch.
 3. Open **Monitor** at 115200 baud. The firmware uses native USB when connected, otherwise UART0 on GPIO16/17. If you missed the initial credentials, send `RESET-LOGIN` with a newline to rotate them. See [first boot](#first-boot-and-updates).
-4. Power down before wiring the isolated VE.Direct link. Use two distinct pins from GPIO18–23 if remapping in Settings. Keep GPIO12/13 for native USB and GPIO9 for BOOT. Start with telemetry. Confirm charger identity and fresh data before enabling any writes.
+4. Power down before wiring the isolated VE.Direct link. Use two distinct pins from GPIO18–23 if remapping in Settings. Keep GPIO12/13 for native USB and GPIO9 for BOOT. Under **Settings → Serial connections → Victron mode**, choose **RX only** for passive broadcasts or **RX & TX** for HEX requests, then save and restart. RX only leaves TX undriven and disables charger commands. The first upgrade from rc3 resets the C6 UART pins to 18/19 and keeps network settings. Confirm charger identity and fresh data before enabling any writes.
 5. For a subsequent OTA update use **Sunrail-esp32-c6-victron.sru**. Hold **BOOT** for three seconds after startup to enter maintenance. See [update instructions](docs/Updates.md).
 
 ## Hardware
@@ -57,7 +57,7 @@ GPIO numbers are from the MCU perspective. RX receives the equipment's TX throug
 
 | Signal | Classic WROOM Victron | Classic WROOM full defaults | Heltec V3 fixed | C6 Victron |
 |---|---|---|---|---|
-| VE.Direct RX / TX, 19200 8N1 | 16 / 17 | 16 / 17 | 4 / 5 | 20 / 21 |
+| VE.Direct RX / TX, 19200 8N1 | 16 / 17 | 16 / 17 | 4 / 5 | 18 / 19 |
 | JBD RX / TX, 9600 8N1 | Disabled | 26 / 27 | 6 / 7 | Disabled |
 | K1 inverter request | Disabled | 25, active high by default | 47, active low | Disabled |
 | K2 heater | Disabled | 32, active high | 48, active low | Disabled |

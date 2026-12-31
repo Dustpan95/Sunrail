@@ -22,6 +22,10 @@ static void solo(uint16_t pid,bool padded,bool enable,bool eligible) {
   clockMs=(1ULL<<32)-650;
   Serial1=Serial2=FakePort{};
   Acquisition bus;
+#ifdef SUNRAIL_C6
+  bus.receiveOnly=false;
+#endif
+
   for(int i:{0,1,3,4}){bus.samples[i].flag=0;bus.samples[i].at=clockMs;}
   CommandGate gate;
   assert(gate.issue(bus.control,true,42)==42);
@@ -66,7 +70,11 @@ int main(){
     for(int pid:{0xa057,0xa041,0xa078,0,0xffff})solo(pid,padded,enable,false);
   }
   // A controller plugged in late must not wait for the quarter-hour rescan.
-  Serial1=Serial2=FakePort{};Acquisition bus;clockMs=100;
+  Serial1=Serial2=FakePort{};Acquisition bus;
+#ifdef SUNRAIL_C6
+  bus.receiveOnly=false;
+#endif
+  clockMs=100;
   // Two hours offline, then restore on the same UART. Include millis wrap.
   clockMs=(1ULL<<32)-15000;
   constexpr int reconnect=250+7200000/70;

@@ -230,6 +230,11 @@ void diag(JsonObject o) {
   o["pending"] = ota.pending;
   o["version"] = sunrail::Version;
   o["profile"] = sunrail::Profile;
+#ifdef SUNRAIL_C6
+  o["veDuplex"]=cfg.veDuplex;
+  o["vrx"]=cfg.vrx;
+  o["vtx"]=cfg.vtx;
+#endif
   o["ota_target"] = sunrail::Target;
 #ifdef SUNRAIL_HELTEC
   o["heltec"]=true;
@@ -566,7 +571,11 @@ void setupWeb() {
     c["bms_status"] = bus.fet.status;
     c["bms_write"] = cfg.bmsWrite;
     c["battery_ok"] = bus.chargeAllowed(cfg.bms);
-    if (commandWindow() && !bus.writing() && setupClient()) {
+    if (commandWindow() && !bus.writing() && setupClient()
+#ifdef SUNRAIL_C6
+        && !bus.receiveOnly
+#endif
+        ) {
       auto token = gate.issue(bus.control, true, esp_random());
       if (token) c["challenge"] = token;
     }
@@ -668,6 +677,9 @@ void setupWeb() {
   http.on("/api/rescan", HTTP_POST, [] {
     if (!auth(true))
       return;
+#ifdef SUNRAIL_C6
+    if(bus.receiveOnly){http.send(409,"text/plain","History requests require RX & TX.");return;}
+#endif
     bus.refresh();
     bus.identifyBms = cfg.bms;
     http.send(200, "text/plain",
@@ -788,7 +800,16 @@ void setup() {
   localConsole().printf("%s | Type RESET-LOGIN + Enter to regenerate admin login.\n",
                 node.c_str());
   localConsole().printf("Sunrail %s / %s\n", sunrail::Version, sunrail::Profile);
+#ifdef SUNRAIL_C6
+  bus.receiveOnly=!cfg.veDuplex;
+  if(bus.receiveOnly) pinMode(cfg.vtx,INPUT);
+  victronPort().setRxBufferSize(2048);
+  victronPort().begin(19200, SERIAL_8N1, cfg.vrx, cfg.veDuplex ? cfg.vtx : -1);
+  localConsole().printf("VE.Direct UART1 RX GPIO%d, TX %d (%s)\n",
+      cfg.vrx,cfg.veDuplex ? cfg.vtx : -1,cfg.veDuplex?"HEX":"passive TEXT");
+#else
   victronPort().begin(19200, SERIAL_8N1, cfg.vrx, cfg.vtx);
+#endif
 #if defined(SUNRAIL_HELTEC) && !defined(SUNRAIL_WIRED)
   heltec::start(cfg);
 #elif !defined(SUNRAIL_VICTRON)

@@ -18,7 +18,7 @@ int main(){
 #ifdef SUNRAIL_VICTRON
 #ifdef SUNRAIL_C6
   assert(!c6Record.empty() && veRecord.empty() && saved.empty() && !c.bms);
-  assert(c.vrx==20 && c.vtx==21 && c.brx==-1 && c.btx==-1 && c.relayPin==-1);
+  assert(c.vrx==18 && c.vtx==19 && !c.veDuplex && c.brx==-1 && c.btx==-1 && c.relayPin==-1);
   assert(sunrail::BootPin==9 && sunrail::ChipId==13 && sunrail::SlotSize==0x330000);
   assert(&victronPort()==&Serial1);
   for(int rx=-1;rx<=35;rx++)for(int tx=-1;tx<=35;tx++){
@@ -44,7 +44,8 @@ int main(){
   c.remote=false;
   for(int i=0;i<500;i++){clockMs+=700; bus.tick(true,true);}
 #ifdef SUNRAIL_C6
-  assert(Serial2.sent.empty() && !Serial1.sent.empty());
+  assert(Serial2.sent.empty() && Serial1.sent.empty());
+  bus.receiveOnly=false;clockMs+=700;bus.tick(false);assert(!Serial1.sent.empty());
   saved="unrelated";veRecord="other";
   auto before=c6Record;
   c.vrx=19;c.vtx=23;

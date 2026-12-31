@@ -20,6 +20,9 @@ struct CommandGate {
   }
   int submit(Acquisition &bus, bool local, bool bms, const char *body, size_t length) {
     if (!local) return 403;
+#ifdef SUNRAIL_C6
+    if (bus.receiveOnly) return 409;
+#endif
     StaticJsonDocument<256> doc;
     if (length > 96 || deserializeJson(doc, body, length) ||
         !doc.is<JsonObject>() || doc.size() != 2 ||

@@ -13,6 +13,7 @@ run() {
   c++ -O2 "$@" -std=c++14 -Wall -Wextra ${TEST_CXXFLAGS:-} -Itests/stubs -Iinclude -Isrc -I.pio/libdeps/esp32-wroom-full/ArduinoJson/src "tests/$test.cpp" -o "$out/$label" -lcrypto
   "$out/$label"
 }
+run c6text rc4 -DSUNRAIL_VICTRON -DSUNRAIL_C6
 run c6ip ipv4 -DSUNRAIL_VICTRON -DSUNRAIL_C6
 run wvip ipv4 -DSUNRAIL_VICTRON
 run wrip ipv4 -DSUNRAIL_FULL
