@@ -15,6 +15,8 @@ with sync_playwright() as pw:
         full=not name.endswith("victron")
         pins=(4,5,6,7) if wired else (18,19,-1,-1) if c6 else (16,17,26,27)
         stored={}
+        station=False
+        commands=[]
         page=br.new_page(viewport={"width":390,"height":810})
         errors,saves,posts=[],[],[]
         page.on("pageerror",lambda err: errors.append(str(err)))
@@ -27,7 +29,9 @@ with sync_playwright() as pw:
             reply=dict()
             base=dict(profile=name,heltec=wired,wired=wired,name="Bench")
             if req.method=="POST":
+                assert req.headers["x-sunrail"]=="1"
                 posts.append(path)
+                if path in ("output","charger"): commands.append(req.post_data_json)
                 if path=="config": saves.append(req.post_data_json)
                 return route.fulfill(body="Saved")
             if path=="config":
@@ -40,6 +44,14 @@ with sync_playwright() as pw:
                 reply=dict(d=dict(**base,ap=True,maintenance=True,ve={},jbd={},relay={},node="fixture",bms_enabled=full,
                                   ota_open=True,slot_bytes=size,ota_target=tag.decode()),v={},b={},energy={},
                            plant=dict(heat_switch=False,heat_state="switch_open",aux1={},aux2={}))
+                if station:
+                    reply["d"].update(ap=False,maintenance=False,wifi=True,ota_lan=True,
+                                      pid=0xA056,fw=0x174,veDuplex=True,
+                                      relay=dict(ready=True,mode=1,contact=False))
+                    reply.update(control=dict(local=True,challenge=40123+len(commands),battery_ok=True,
+                                              bms_write=full,busy=False),
+                                 v=dict(ok=True,mode=1,stage=3,error=0,out_a=2.4),
+                                 b=dict(ok=full,protect=0,series=4,fets=3))
             route.fulfill(content_type="application/json",body=json.dumps(reply))
         page.route("**/*",serve)
         page.set_default_timeout(4500)
@@ -126,5 +138,29 @@ with sync_playwright() as pw:
         assert not errors and len(saves)==2 and saves[1]["ipMode"]=="dhcp",(posts,errors,page.inner_text("#toast"))
         assert not set(list(lan)[1:]).intersection(saves[1])
         print("Passed static IPv4, DHCP restore, controls and foreign OTA rejections",name)
+        station=True
+        stored.update(veDuplex=True,bmsWrite=full,relayMode=1 if full else 0)
+        page.reload()
+        page.locator("nav button").nth(4).click()
+        page.wait_for_selector("#disableCharge:enabled")
+        assert "LAN" in page.inner_text("#chargerControl")
+        assert "Wi-Fi update ready" in page.inner_text("#fw")
+        assert "maintenance AP" not in page.inner_text("form")
+        page.click("#disableCharge")
+        page.wait_for_function("data.control.challenge===40124")
+        assert commands==[dict(enable=False,challenge=40123)]
+        if full:
+            page.click("#relay_on")
+            page.wait_for_function("data.control.challenge===40125")
+            page.click("#chargeFet")
+            page.wait_for_function("data.control.challenge===40126")
+            assert commands[1:]==[dict(op="inverter.on",challenge=40124),dict(op="bms.charge_off",challenge=40125)]
+        page.fill("[name=admin]","fixture-password")
+        page.check("[name=veWrite]")
+        page.click('form [type=submit]')
+        page.wait_for_function("document.querySelector('#toast').textContent.includes('Saved')")
+        assert len(saves)==3 and saves[-1]["veWrite"] and saves[-1]["admin"]=="fixture-password",errors
+        assert not errors,errors
+        print("LAN dashboard, API challenges, admin and permissions passed", name)
         page.close()
     br.close()

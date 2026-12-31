@@ -361,7 +361,7 @@ bool stationClient(bool requireOrigin) {
   if (http.client().localIP()!=addr ||
       !sunrail::LanGrant::neighbor(uint32_t(addr),uint32_t(http.client().remoteIP()),
                                    uint32_t(WiFi.subnetMask()))) return false;
-  String host=http.hostHeader();
+  auto host=http.hostHeader();
   host.toLowerCase();
   if (host.endsWith(":80")) host.remove(host.length()-3);
   if (host!=addr.toString() && host!=node+".local" && host!=node) return false;
@@ -553,7 +553,7 @@ void setupWeb() {
 #else
   http.addHandler(new UpdateHandler());
 #endif
-  http.on("/api/scan", HTTP_POST, scan); // Existing authenticated Wi-Fi scan on either interface.
+  http.on("/api/scan", HTTP_POST, scan);
   http.on("/api/events",HTTP_GET,[]{
     if(!auth())return;
     DynamicJsonDocument d(6144);

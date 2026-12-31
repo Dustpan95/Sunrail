@@ -14,6 +14,11 @@ run() {
   "$out/$label"
 }
 run c6grant grant -DSUNRAIL_VICTRON -DSUNRAIL_C6
+python3 tests/web_fixture.py > "$out/web-fixture.inc"
+run c6admin admin -I"$out" -DSUNRAIL_VICTRON -DSUNRAIL_C6
+run wradmin admin -I"$out" -DSUNRAIL_FULL
+run wvadmin admin -I"$out" -DSUNRAIL_VICTRON
+run s3admin admin -I"$out" -DSUNRAIL_HELTEC -DSUNRAIL_WIRED
 run c6poll polling -DSUNRAIL_VICTRON -DSUNRAIL_C6
 run wrpoll polling -DSUNRAIL_FULL
 if command -v node >/dev/null 2>&1 && node -e 'process.exit(typeof Blob === "undefined" ? 1 : 0)'; then
