@@ -454,7 +454,8 @@
       }
       #toast {
         position: fixed;
-        bottom: 22px;
+        top: 12px;
+        pointer-events:none;
         right: 22px;
         max-width: 85vw;
         padding: 15px;
@@ -768,6 +769,7 @@
       .categories [aria-pressed=true]{background:var(--nav);color:white;border-color:var(--nav)}
       .inlineLink{border:0;color:var(--blue);padding:0 4px;font-weight:700}
       [data-area]{scroll-margin-top:16px}
+      html{scroll-padding-bottom:125px}
       .saveDock{position:sticky;bottom:6px;z-index:3;background:var(--panel);border:1px solid var(--line);padding:12px;box-shadow:0 3px 14px #11243418;border-radius:12px}
       #pendingChanges{margin-right:auto;color:var(--mute);font-size:13px}
       #mbList{max-height:320px;overflow:auto}
@@ -2313,6 +2315,7 @@
           ) +
           "</div>" +
           line("Build profile",esc(d.profile || "Simulation")) +
+          (d.radio_build?line("Radio image",esc(d.radio_build)+(d.mesh!==undefined?" · Meshtastic":"")):"") +
           line(
             "Installed",
             esc(d.version || "—") + " · " + esc(d.slot || "—"),
@@ -2325,13 +2328,18 @@
               " KiB",
           ) +
           (d.ota_lan
-            ? '<p class="mt">Choose a trusted .sru for this board. Stay on the same local network and keep power connected. The gateway restarts at its usual address. Use a trusted LAN because this dashboard uses HTTP.</p>'
+            ? '<p class="mt">Choose a trusted .sru or the unmodified all-profiles ZIP. Stay on the same local network and keep power connected. The gateway restarts at its usual address. Use a trusted LAN because this dashboard uses HTTP.</p>'
             : d.pending ? '<p class="mt">Waiting for the new firmware to confirm startup. Keep power connected.</p>'
             : '<p class="mt">For recovery, hold BOOT for three seconds after startup and release. Join the Sunrail access point and open 192.168.4.1. Updates are available there for ten minutes. Release all outputs first.</p>') +
           (demo
             ? '<p class="notice warn mt">Preview only. No firmware can be uploaded here.</p>'
             : d.ota_open
-              ? '<div class="actions"><input type="file" id="image" accept=".sru"><button type="button" id="install" class="primary">Verify and install</button><progress id="progress" max="100" value="0"></progress></div><p id="updateMsg" role="status"></p>'
+              ? '<div class="inputs mt"><label>Update file · individual .sru or all-profiles ZIP<input type="file" id="image" accept=".sru,.zip"></label>'+
+                '<label id="chooseRadio" hidden>Install from ZIP<select id="zipMode"><option value="standard">'+
+                (["esp32-c6-victron","heltec-v3"].includes(d.profile)?"Standard · BLE":"Standard")+'</option>'+
+                (d.profile==="esp32-c6-victron"?'<option value="zigbee">Zigbee end device</option><option value="matter">Matter · Wi-Fi or Thread</option>':
+                  d.profile==="heltec-v3"?'<option value="matter">Matter · Wi-Fi</option>':"")+
+                '</select></label></div><p id="zipNote" hidden>Sunrail extracts the matching image in this browser. Only that .sru is sent. Switching images changes available radio options. Recheck settings after restart.</p><div class="actions"><button type="button" id="install" class="primary">Verify and install</button><progress id="progress" max="100" value="0"></progress></div><p id="updateMsg" role="status"></p>'
               : "") +
           (!demo
             ? '<button class="mt" id="restart">Restart gateway</button>'
@@ -2349,8 +2357,27 @@
               }
           };
         if (!$("#install")) return;
+        const image=$("#image"),mode=$("#zipMode");
+        if(mode)image.onchange=()=>{
+          const zipped=/\.zip$/i.test(image.files[0]?.name||"");
+          $("#chooseRadio").hidden=$("#zipNote").hidden=!zipped;
+          $("#updateMsg").textContent="";
+          const active=data.d.radio_build;
+          if(active&&[...mode.options].some(o=>o.value===active))mode.value=active;
+        };
         $("#install").onclick = async () => {
-          let file = $("#image").files[0];
+          let file = image.files[0];
+          if(mode&&file&&/\.zip$/i.test(file.name)){
+            const source=file,option=mode.value,button=$("#install");
+            if(button.disabled)return;
+            button.disabled=true;
+            try{
+              file=await bundleImage(source,d.profile,option,d.slot_bytes,d.ota_target);
+              if(!button.isConnected||image.files[0]!==source||mode.value!==option||offline||saving||flashing)return;
+              $("#updateMsg").textContent="Selected "+file.name;
+            }catch(err){return toast(err.message);}
+            finally{button.disabled=false;}
+          }
           if (
             !file ||
             !file.name.endsWith(".sru") ||
@@ -2431,6 +2458,62 @@
           };
           xhr.send(file);
         };
+      }
+      // Read a single named Sunrail package locally. Never extract a directory or send the ZIP.
+      async function bundleImage(file,profile,radio,slot,target){
+        if(!file||file.size<22||file.size>32*1024*1024)throw Error("Choose the Sunrail all-profiles ZIP (up to 32 MiB).");
+        const base="Sunrail-"+profile;
+        const wanted=radio==="standard"?profile+"/"+base+".sru":"radio/"+base+"-"+radio+".sru";
+        const raw=new Uint8Array(await file.arrayBuffer()),v=new DataView(raw.buffer);
+        const u16=i=>v.getUint16(i,true),u32=i=>v.getUint32(i,true);
+        const text=(i,n)=>new TextDecoder().decode(raw.subarray(i,i+n));
+        const fail=()=>{throw Error("Invalid release ZIP or package. Select the original release file.");};
+        const end=raw.length-22;
+        if(u32(end)!==0x06054b50||u32(end+4)||u16(end+20)||u16(end+8)!==u16(end+10)||u16(end+10)>200)fail();
+        let offset=u32(end+16),chosen;
+        const directory=offset;
+        if(offset+u32(end+12)!==end)fail();
+        for(let left=u16(end+10);left>0;--left){
+          if(offset+46>end||u32(offset)!==0x02014b50)fail();
+          const nameLen=u16(offset+28),next=offset+46+nameLen+u16(offset+30)+u16(offset+32);
+          if(next>end)fail();
+          if(text(offset+46,nameLen)===wanted){
+            if(chosen!==undefined)fail();
+            chosen=offset;
+          }
+          offset=next;
+        }
+        if(chosen===undefined)throw Error("The ZIP has no "+radio+" image for "+profile+".");
+        const h=u32(chosen+42),method=u16(chosen+10),packed=u32(chosen+20),length=u32(chosen+24);
+        if(offset!==end||h+30>directory||u32(h)!==0x04034b50||u16(h+8)!==method||
+          u16(chosen+8)&1||u16(h+6)&1||![0,8].includes(method)||
+          length<65584||length>slot+48||text(h+30,u16(h+26))!==wanted)fail();
+        const pos=h+30+u16(h+26)+u16(h+28);
+        if(pos+packed>directory)fail();
+        let stream=file.slice(pos,pos+packed).stream();
+        if(method===8){
+          try{stream=stream.pipeThrough(new DecompressionStream("deflate-raw"));}
+          catch{throw Error("This browser cannot open ZIP files. Extract it and select the .sru directly.");}
+        }
+        const reader=stream.getReader(),out=new Uint8Array(length);
+        let used=0,crc=0xffffffff;
+        const table=Uint32Array.from({length:256},(_,i)=>{
+          for(let j=0;j<8;j++)i=(i>>>1)^((i&1)?0xedb88320:0);
+          return i;
+        });
+        for(;;){
+          const {done,value}=await reader.read();
+          if(done)break;
+          if(used+value.length>length){await reader.cancel();fail();}
+          out.set(value,used);used+=value.length;
+          for(const b of value)crc=(crc>>>8)^table[(crc^b)&255];
+        }
+        if(used!==length||((~crc)>>>0)!==u32(chosen+16)||new DataView(out.buffer).getUint32(12,true)!==length-48||
+            new TextDecoder().decode(out.subarray(0,12))!==target)fail();
+        const mode=radio==="standard"?"ble":radio;
+        if(["heltec-v3","esp32-c6-victron"].includes(profile)&&!new TextDecoder("latin1").decode(out).includes("sunrail-radio-"+mode+"\0"))fail();
+        const result=new Blob([out],{type:"application/octet-stream"});
+        result.name=wanted.split("/").pop();return result;
       }
       async function networks() {
         const btn = $("#discover"),
@@ -2877,9 +2960,7 @@
           (isFull?'<p class="mt">Use <button class="inlineLink" type="button" onclick="go(5)">Relays →</button> for live commands. Changes to gateway settings take effect after saving and restarting.</p>':'<p class="mt">Victron-only profile · No relay outputs. Charger changes use the separate Victron editor.</p>');
         view.prepend(top);
         const search=$("#findOption");
-        let selected="all";
         function apply(key,term=""){
-          selected=key;
           const words=term.trim().toLowerCase().split(/\s+/);
           let count=0;
           for(const box of blocks){

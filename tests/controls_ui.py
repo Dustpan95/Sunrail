@@ -1,5 +1,5 @@
 """End-to-end browser exercises with local LAN fixtures, no networked equipment."""
-import json, os
+import json, os, zipfile, io, struct
 from pathlib import Path
 from playwright.sync_api import sync_playwright
 
@@ -66,6 +66,16 @@ with sync_playwright() as pw:
             page.click("#noRelays button:last-child")
         page.wait_for_selector("#findOption")
         assert not errors,errors
+        if c6:
+            buf=io.BytesIO()
+            target=b"SR-C6VE-001!"
+            body=b"sunrail-radio-zigbee\0".ljust(80000,b"x")
+            with zipfile.ZipFile(buf,"w",compression=zipfile.ZIP_DEFLATED) as z:
+                z.writestr("radio/Sunrail-esp32-c6-victron-zigbee.sru",target+struct.pack("<I",len(body))+bytes(32)+body)
+            page.evaluate("(bytes)=>{window.testZip=new Blob([new Uint8Array(bytes)])}",list(buf.getvalue()))
+            assert page.evaluate("async()=> (await bundleImage(testZip,'esp32-c6-victron','zigbee',3342336,'SR-C6VE-001!')).size") == 80048
+            assert page.evaluate("async()=> bundleImage(testZip,'esp32-c6-victron','matter',3342336,'SR-C6VE-001!').then(()=>false,()=>true)")
+            assert not posts
         page.fill("#findOption","modbus")
         page.wait_for_selector("#p_modbus")
         assert page.is_visible("#p_ackRegister")==full

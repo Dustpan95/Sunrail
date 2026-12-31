@@ -286,6 +286,13 @@ void diag(JsonObject o) {
   o["pending"] = ota.pending;
   o["version"] = sunrail::Version;
   o["profile"] = sunrail::Profile;
+#ifdef SUNRAIL_MATTER
+  o["radio_build"]="matter";
+#elif defined(SUNRAIL_ZB)
+  o["radio_build"]="zigbee";
+#else
+  o["radio_build"]="standard";
+#endif
 #ifdef SUNRAIL_C6
   o["veDuplex"]=cfg.veDuplex;
   o["vrx"]=cfg.vrx;

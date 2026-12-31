@@ -66,7 +66,7 @@ struct Modbus {
     }
     if(!started){server.begin();started=bool(server);if(!started)return;}
     if(!peer.connected() || millis()-last>3000){
-      peer.stop();peer=server.available();used=0;last=millis();
+      peer.stop();peer=server.accept();used=0;last=millis();
       linked=false;
       if(!peer)return;
       if(peer.localIP()!=WiFi.localIP() ||

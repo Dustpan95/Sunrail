@@ -85,3 +85,6 @@ with sync_playwright() as pw:
 # Run against the same browser installation used by the integration job.
 import subprocess, sys
 subprocess.run([sys.executable, "tests/controls_ui.py"], check=True)
+
+subprocess.run([sys.executable,"tools/demo.py"],check=True)
+subprocess.run([sys.executable,"tests/dashboard.py"],check=True)

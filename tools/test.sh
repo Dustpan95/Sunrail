@@ -13,6 +13,11 @@ run() {
   c++ -O2 "$@" -std=c++14 -Wall -Wextra ${TEST_CXXFLAGS:-} -Itests/stubs -Iinclude -Isrc -I.pio/libdeps/esp32-wroom-full/ArduinoJson/src "tests/$test.cpp" -o "$out/$label" -lcrypto
   "$out/$label"
 }
+run meshframe meshtastic -DSUNRAIL_HELTEC -DSUNRAIL_WIRED -DSUNRAIL_MESH
+run mbc6 industrial -DSUNRAIL_C6 -DSUNRAIL_VICTRON -Itests/net
+run mbsolo industrial -DSUNRAIL_VICTRON -Itests/net
+run mbfull industrial -DSUNRAIL_FULL -Itests/net
+run mbs3 industrial -DSUNRAIL_HELTEC -DSUNRAIL_WIRED -Itests/net
 run integrations integrations -DSUNRAIL_C6 -DSUNRAIL_VICTRON -DSUNRAIL_BLE
 run meshoptions integrations -DSUNRAIL_C6 -DSUNRAIL_VICTRON -DSUNRAIL_ZB -DSUNRAIL_MATTER
 run wiredoptions integrations -DSUNRAIL_FULL
