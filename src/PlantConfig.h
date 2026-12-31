@@ -30,7 +30,11 @@
 struct OutputRule {
   RULE_FIELDS(DECLARE)
   char label[25]={};
-  void write(JsonObject o) const { RULE_FIELDS(SAVE) o["label"]=label; }
+  void write(JsonObject o) const {
+    RULE_FIELDS(SAVE)
+    // A temporary migration rule may expire before this document is read.
+    o["label"]=JsonString(label,JsonString::Copied);
+  }
   bool read(JsonObject o) {
     RULE_FIELDS(READ)
     if(o.containsKey("label")){

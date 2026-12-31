@@ -12,6 +12,11 @@ int main(){
   tick();assert(!mb.started);
   assert(cfg.load());
   DynamicJsonDocument doc(8192);
+  OutputRule source;
+  strcpy(source.label,"Enclosure fan");
+  source.write(doc.to<JsonObject>());
+  source.label[0]=0;
+  assert(doc["label"]=="Enclosure fan");
   cfg.write(doc.to<JsonObject>());
   doc["plant"]["modbus"]=1;
   doc["opcMonitor"]=true;
