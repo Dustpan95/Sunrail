@@ -94,6 +94,8 @@ Under **Settings → Wi-Fi addressing**, select **Static IPv4**. Enter the LAN I
 
 ## Development
 
+See [Automatic beta releases](docs/Releases.md) for the test requirements, promotion to `main` and [four-profile GitHub downloads](https://github.com/Dustpan95/Sunrail/releases).
+
 Edit the embedded web application in **web/index.html**. Run `python tools/demo.py` to create the isolated static preview under **_site/**. The public Pages workflow follows main. It cannot issue device commands. The hosted demo may differ from a local development build.
 
 The [field readers](docs/FieldBench.md) and [older Bluetooth and radio experiments](docs/Heltec.md) are separate references. The four selectable builds use no BLE or Meshtastic stack. No Sparkplug dependency is required.

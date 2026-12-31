@@ -1,0 +1,48 @@
+name: Sunrail beta
+on:
+  workflow_run:
+    workflows: [Firmware, Field bench]
+    types: [completed]
+    branches: [feature/unified-platformio, main]
+
+permissions: {}
+
+jobs:
+  publish:
+    if: >-
+      github.repository == 'Dustpan95/Sunrail' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    concurrency:
+      group: sunrail-beta
+      queue: max
+    permissions:
+      actions: read
+      contents: write
+    outputs:
+      promoted: ${{ steps.beta.outputs.promoted }}
+    steps:
+      # workflow_run uses the default branch. Never run scripts from the build artifact.
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Verify both test runs and promote the tested packages
+        id: beta
+        env:
+          GH_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+        run: python3 tools/beta.py
+
+  # A push made with GITHUB_TOKEN does not fire the normal main push workflow.
+  demo:
+    needs: publish
+    if: needs.publish.outputs.promoted == 'true'
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    uses: ./.github/workflows/pages.yml
