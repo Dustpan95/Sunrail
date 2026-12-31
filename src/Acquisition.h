@@ -247,7 +247,10 @@ struct Acquisition {
       const int i=info++;
       if (!i) return 1;
       if (i==1) return 4;
-      if (i==2 && pollable(FAST)) return 0x0140;
+      if (i==2 && pollable(FAST)) {
+        if (slow==FAST) ++slow;
+        return 0x0140;
+      }
       if (i==3 && policy().allows(0x104F) && !(unsupportedHistory & 1)) return 0x104F;
     }
     if (info>=3 && policy().allows(0x1050)) {

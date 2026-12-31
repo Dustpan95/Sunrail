@@ -3004,7 +3004,7 @@
             if (page === n) historyView();
           }
           if (n === 3) {
-            let rows = await api("registers");
+            let rows = await api(demo ? "registers" : "registers?counts=1");
             if (offline) return;
             R = rows;
             if (page === n) regTable();

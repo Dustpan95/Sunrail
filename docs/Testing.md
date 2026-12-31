@@ -1,4 +1,12 @@
-# Historical Sunrail 0.7.1 regression report
+# Sunrail regression testing
+
+## RC6 regression coverage
+
+Run `sh tools/test.sh` after building all four profiles, followed by the Chromium checks from the Firmware workflow. The HTTP harness compiles the production routes against fake sockets, a test login and in-memory storage. It checks origin, subnet, header, admin rotation, static IP, command permissions, fallback limits and cancellation on disconnect. Browser fixtures exercise the embedded dashboard and command challenges. All UART writes during tests go to simulated ports.
+
+The polling fixture drives a 684-second simulated SmartSolar 100/30 session, checks every outgoing request against the three observed exclusions, and exercises temperature recovery, genuine flags, legacy handover and explicit reprobe. The fixture models the reported conditions using synthetic replies.
+
+## Historical Sunrail 0.7.1 regression report
 
 For the unified firmware use the [current verification guide](../VERIFICATION.md). The old commands below apply to the original release.
 
@@ -71,6 +79,6 @@ python tests/broker.py /tmp/sunrail-output-test
 
 Start with an unconnected dry contact and verify polarity, boot behavior, pulse width, restart and network loss. Confirm the exact BMS name, UART levels and ground isolation. Verify command refusal under battery protection, both FET states and independent recovery before connecting loads.
 
-Validate [charger control](Control.md) separately on an isolated bench. Confirm normal LAN and fallback AP refusal, the BOOT window, both switch directions, actual charger state and the independent local recovery path. Host tests do not establish the wiring, real HTTP interface binding or controller behavior.
+Validate [charger control](Control.md) separately on an isolated bench. Confirm authenticated same-subnet access, off-subnet and fallback AP rejection, the recovery window, both switch directions, actual charger state and the independent local recovery path. Host tests do not establish the wiring, real HTTP interface binding or controller behavior.
 
 Use an isolated spare board and a private backup. Follow [Build](Build.md) and [Updates](Updates.md). Verify UART levels, compare supported registers against the controller, and check battery current sign and cells against the BMS. Exercise actual AP join, wrong credentials, router loss and broker restart. Monitor minimum heap and serial errors under simultaneous dashboard and broker traffic. Confirm saved settings survive two alternating OTA updates and a cancelled transfer. Verify the installed bootloader's rollback behavior before relying on it.

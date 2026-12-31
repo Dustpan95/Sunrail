@@ -45,7 +45,8 @@ struct MockServer {
   IPAddress remoteIP(){return peer;}
   Host hostHeader(){return Host(host);}
   String header(const char *name){return headers[name];}
-  String arg(const char*){return body;}
+  bool counts=false;
+  String arg(const char *k){return String(k)=="counts" ? (counts?"1":"") : body;}
   void sendHeader(const char*,const char*){}
   bool authenticate(const char *name,const char *secret){return String(name)=="admin" && password==secret;}
   void requestAuthentication(){status=401;}
@@ -138,6 +139,15 @@ int main(){
 #endif
   assert(http.request(HTTP_POST,"ca","fixture CA")==200 && rebootAt);rebootAt=0;
   assert(http.request(HTTP_POST,"rescan")==200);
+  bus.rejectCount[0]=3;
+  for (bool counts:{false,true}){
+    http.counts=counts;
+    assert(http.request(HTTP_GET,"registers")==200);
+    DynamicJsonDocument rows(16384);
+    assert(!deserializeJson(rows,http.response) && rows.size()==NR);
+    assert(rows[0].size()==(counts?6:5));
+    if(counts)assert(rows[0][5]==3);
+  }
   uint32_t n=live(true,true);
   const auto ack=output("plant.ack",n);
 #ifdef SUNRAIL_VICTRON

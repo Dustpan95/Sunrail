@@ -683,6 +683,7 @@ void setupWeb() {
       return;
     DynamicJsonDocument d(14336);
     auto rows = d.to<JsonArray>();
+    const bool counts = http.arg("counts")=="1";
     for (int j = 0; j < NR; j++) {
       auto a = rows.createNestedArray();
       a.add(bus.wireId(j));
@@ -696,7 +697,7 @@ void setupWeb() {
         a.add(uptimeMs() - bus.samples[j].at);
       else
         a.add(nullptr);
-      a.add(bus.rejectCount[j]);
+      if (counts) a.add(bus.rejectCount[j]);
     }
     respond(d);
   });

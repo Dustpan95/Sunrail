@@ -1,4 +1,4 @@
-Sunrail 0.8.0-rc5 | Field hardware unverified
+Sunrail 0.8.0-rc6 | Field hardware unverified
 
 Choose the exact board and profile in README.md. Back up existing firmware
 and settings before changing anything. Disconnect loads and field wiring.
@@ -14,7 +14,10 @@ existing installation whose settings you need to keep.
 
 For updates within this release line, check the running profile in Settings
 and use only its matching Sunrail-<profile>.sru file. On all four profiles
-already running rc5, sign in at the device IP from the same trusted subnet.
+already running rc5 or later, sign in at the device IP on the same trusted
+subnet. Use Settings > Firmware & updates. Verify the .sru with SHA256SUMS.
+After rc6 starts, the same admin login covers all supported controls over LAN.
+Keep HTTP on a trusted network. C6 RX-only mode disables charger writes.
 For recovery or an earlier compatible build, hold BOOT for three seconds after
 startup and join the maintenance AP at http://192.168.4.1/.
 Newly built packages appear in .pio/build/<profile>/. The firmware folder

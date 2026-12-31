@@ -1,6 +1,6 @@
 # Local automation and commissioning
 
-The full WROOM profile targets classic ESP32-WROOM-32 with the standard 4 MiB partition layout. All new hardware, control permissions and network listeners start disabled. Existing configuration and energy records are retained. Open the **maintenance AP** by holding BOOT for three seconds after startup, release it, join the AP, then sign in at http://192.168.4.1/. Use Settings to configure hardware and save. This restarts the gateway. Power the gateway independently from a protected, appropriately fused supply.
+The full WROOM profile targets classic ESP32-WROOM-32 with the standard 4 MiB partition layout. All new hardware, control permissions and network listeners start disabled. Existing configuration and energy records are retained. Sign in to the gateway IP from its local subnet. Use Settings to configure hardware and save. This restarts the gateway. Power the gateway independently from a protected, appropriately fused supply.
 
 **Automatic outputs can energize after boot.** Start with loads disconnected. A relay status bit reports software demand. A stuck output or welded contact requires independent protection. No commissioning on actual equipment has been performed for this build.
 
@@ -37,11 +37,11 @@ Select the first N BMS probes (default two) and zero, one or two external probes
 
 Every selected probe must be valid, including both groups in OR mode. A missing probe blocks heating. External samples expire at 3.5 s and JBD status at 6 s. External readings require a valid ROM and scratchpad CRC. Readings outside −40…80 °C are invalid. External-only control still requires healthy battery telemetry for SOC, discharge permission and protection.
 
-The default hottest-probe limit is 18 °C. A warm idle pack inhibits heat. Reaching the limit during heating, a selected spread of at least 10 °C or 30 minutes of continuous operation latches a trip. After inspection and correction, reset from the local maintenance page. Acknowledging the alarm alone leaves the trip set. Trips and operator overrides are in RAM and do not survive reset. Invalid or stale data inhibit output. A stable permissive for ten seconds and a 30-second minimum off interval precede startup. The defaults are commissioning examples, not battery ratings.
+The default hottest-probe limit is 18 °C. A warm idle pack inhibits heat. Reaching the limit during heating, a selected spread of at least 10 °C or 30 minutes of continuous operation latches a trip. After inspection and correction, reset from the local dashboard. Acknowledging the alarm alone leaves the trip set. Trips and operator overrides are in RAM and do not survive reset. Invalid or stale data inhibit output. A stable permissive for ten seconds and a 30-second minimum off interval precede startup. The defaults are commissioning examples, not battery ratings.
 
 ### Cold-charge recovery
 
-In the maintenance AP, open **Settings → Battery heater · GPIO32**, select a temperature source and check **Allow heat during JBD charge under-temperature only (0x0020)**. Save and restart. This permission (`plant.heatCold`) defaults to **off**, including upgrades. Confirm your particular firmware uses the [JBD V4 status register 03 mapping](https://emotion-e.com/mediafiles/Datenblatt/JBD%20BMS/RS485%20Datenprotokoll.pdf) and verify the Battery page against a known status before enabling it.
+On the LAN dashboard, open **Settings → Battery heater · GPIO32**, select a temperature source and check **Allow heat during JBD charge under-temperature only (0x0020)**. Save and restart. This permission (`plant.heatCold`) defaults to **off**, including upgrades. Confirm your particular firmware uses the [JBD V4 status register 03 mapping](https://emotion-e.com/mediafiles/Datenblatt/JBD%20BMS/RS485%20Datenprotokoll.pdf) and verify the Battery page against a known status before enabling it.
 
 | Fresh JBD protection word | Charge / discharge FETs | Heater supply permission |
 |---|---|---|

@@ -61,30 +61,52 @@ Use pack voltage for both solar bus power and total demand. DC demand includes i
 - Integration uses monotonic elapsed time and trapezoids between fresh pairs. Missing inputs, gaps over 3.5 seconds and large clock steps break continuity. Totals cover only recorded time. Compare `metered_s` with elapsed time to detect partial periods. No historical consumption is inferred from controller yield.
 - Defaults for old configurations are 90% efficiency and the clock settings above. Set `inverterEfficiency` to 1–100 for future samples. The earlier AC energy remains unchanged. A versioned NVS record is checkpointed every 15 minutes when dirty and before normal firmware restarts. Abrupt power loss can lose the uncheckpointed interval. Storage failure leaves in-memory readings available and sets `storage_error`. A clock behind a stored UTC minute suspends calendar reporting until it catches up.
 
+## Polling and diagnostics
+
+For HEX polling, Sunrail uses the product ID, application version from the ping reply, and the capability word when reported. See [Victron BlueSolar HEX rev 18](https://www.victronenergy.com/upload/documents/BlueSolar-HEX-protocol.pdf) pages 4–14 and 19. Reads are filtered before a UART request is issued. Firmware numbers use packed decimal digits.
+
+| Register | Polling rule |
+|---|---|
+| `0x0205` | SmartSolar 1.29 through 1.43, 8-bit off reason |
+| `0x0207` | SmartSolar and MPPT RS from 1.44, 32-bit off reason |
+| `0xEDFC` | Bulk time limit only before 1.42 |
+| `0xEDCA` | Voltage compensation from 1.42 except for PID `0xA056` application 1.74. That combination returned flag 1 in the field. This exception is based on observation. |
+| `0xEDEC` | Battery temperature from 1.30. A raw `0xFFFF` gives null with status −2. Polling continues. |
+
+The scheduler also checks introduction dates for tracker, charging settings and history. It considers history, equalisation, BMS, adaptive mode and panel current capabilities. The 10/15/20 A chargers use estimated PV current when possible. MPPT RS uses its signed DC channel voltage/current registers. These read rules do not expand the command allowlist. C6 RX only sends no GET or SET requests.
+
+An unexpected flag 1 or 2 on an optional GET remains visible and suspends that ID for the current attachment. A reconnect, identity change or explicit rescan allows another check. Version and model exclusions still apply. Core link and fault reads continue. Parameter errors, timeouts and missing data do not disable polling. A missing daily history record can return flag 4. Device counters apply since boot. Check `d.rejected`, `d.last_reject`, `d.last_reject_flag` and the per-register counts. A skipped read adds nothing to these counters.
+
 ## Local API
 
-All routes require the device login. The dashboard does not need an Internet connection. GET routes:
+From rc6, use the existing HTTP Basic login as **admin** on the gateway's own subnet at its IP, advertised node name or .local name. HTTP is unencrypted. Keep the network trusted and the gateway off the public internet. All requests require authentication. Browser requests must use the device origin. A native client may omit Origin for ordinary API requests. LAN OTA requires a matching Origin. The maintenance AP is available for recovery. Automatic setup mode cannot operate equipment.
+
+### Read operations
 
 | Path | Body |
 |---|---|
 | /api/live | Object with v (controller), b (pack), energy (totalizers), d (diagnostics) and control (manual charger request status) |
 | /api/config | Station settings with password fields omitted |
 | /api/history | Total summary and populated daily rows |
-| /api/registers | Arrays of ID, field, value, flag and last reply age in ms |
+| /api/registers | Rows of ID, field, value, flag and last reply age in ms. Add `?counts=1` to append the cumulative flagged reply count for each scalar. |
+| /api/events | Local event records |
+| /api/journal | Supported full profiles. Optional offset selects the FRAM page. |
 
-Register flags are −1 waiting, −2 no value or wrong width, −3 timeout, 0 accepted, 1 unknown ID, 2 unsupported, and 4 parameter error or empty day. Check value age as well. Positive flags on optional registers are expected on some versions.
+Register flags are −4 skipped by device policy, −1 waiting, −2 no value or wrong width, −3 timeout, 0 accepted, 1 unknown ID, 2 unsupported, and 4 parameter error or empty day. Check value age as well. Positive flags on optional registers are expected on some versions.
 
-POST requests require the custom header `X-Sunrail: 1`. Use the dashboard to submit a complete configuration to /api/config (restart required) or request a fresh history pass via /api/rescan. Blank passwords keep the stored value unless the matching clear checkbox is selected. No endpoint accepts arbitrary serial commands.
+### Administration
 
-POST /api/scan starts or polls a Wi-Fi scan (202 while pending, then up to 24 SSIDs with RSSI and open status). POST /api/restart restarts without saving. POST /api/ota accepts the complete .sru file as the raw request body with `Content-Type: application/octet-stream` and a matching Content-Length. This replaces the 0.2.0 multipart API. Only the authenticated, physically armed maintenance AP accepts updates. Use the UI served by the installed firmware. See [Updates](Updates.md). Firmware diagnostics include version, slot, image_bytes, slot_bytes, pending, maintenance and ota_open.
+POST requests require the custom header `X-Sunrail: 1`. Use the dashboard to submit a complete configuration to /api/config (restart required) or request a fresh history pass via /api/rescan. Blank passwords keep the stored value unless the matching clear checkbox is selected. Use JSON for settings and commands. To rotate credentials set `admin` and/or `apKey` in the complete configuration. The signed MQTT key only applies when enabling that protocol. POST /api/ca accepts one public broker CA (PEM, text/plain, up to 3000 bytes) and restarts the gateway. No endpoint accepts arbitrary serial commands.
+
+POST /api/scan starts or polls a Wi-Fi scan (202 while pending, then up to 24 SSIDs with RSSI and open status). POST /api/restart restarts without saving. POST /api/ota accepts the complete .sru file as the raw request body with `Content-Type: application/octet-stream` and a matching Content-Length. On the LAN, first POST /api/ota/prepare with JSON fields `bytes` (total length) and `digest` (lowercase hex of header bytes 16 through 47). Include the same HTTP Origin on both requests. Pass the returned single-use value in `X-Sunrail-OTA` within 30 seconds from the same address. The dashboard handles this automatically. The recovery AP accepts the authenticated raw upload during its ten-minute window. See [Updates](Updates.md). Firmware diagnostics include version, slot, image_bytes, slot_bytes, pending, maintenance and ota_open.
 
 ### Charger switch
 
-Use [the maintenance procedure](Control.md). An authenticated maintenance AP client receives a short-lived challenge under `control.challenge` in the live response. The dashboard sends a JSON POST to `/api/charger` with exactly a Boolean `enable` and unsigned integer `challenge`. The challenge expires after 30 seconds and is consumed on acceptance. There is a five-second interval between accepted requests. The control object is excluded from dashboard exports and MQTT.
+See [command interlocks](Control.md). In GET /api/live, `control.local` indicates an eligible local session. When the gateway is ready for commands it returns `control.challenge` to the authenticated LAN or recovery client. C6 RX only never issues one. The dashboard sends a JSON POST to `/api/charger` with exactly a Boolean `enable` and unsigned integer `challenge`. The challenge expires after 30 seconds and is consumed on acceptance. There is a five-second interval between accepted requests. The control object is excluded from dashboard exports and MQTT.
 
-HTTP 202 starts checks. Only the subsequent `control.status` reports the outcome. Inspect `control.busy`, `v.mode`, `v.stage` and `v.out_a` before proceeding. A 400 indicates malformed input, 403 indicates missing authorization or wrong interface and 409 indicates a stale challenge, unavailable telemetry, battery block, busy transaction or cooldown. Never automatically retry. The AP and physical button complement HTTP authentication. HTTP itself is unencrypted.
+HTTP 202 starts checks. Only the subsequent `control.status` reports the outcome. Inspect `control.busy`, `v.mode`, `v.stage` and `v.out_a` before proceeding. A 400 indicates malformed input, 403 indicates missing authorization or wrong interface and 409 indicates a stale challenge, unavailable telemetry, battery block, busy transaction or cooldown. Never automatically retry. Only a verified readback confirms a serial write.
 
 
-POST /api/output accepts a commissioned `victron.limit.N`, supported BMS or inverter operation in `op` and the numeric local challenge under the same maintenance and authentication checks. It uses a different challenge from MQTT. Check `control.bms_status`, `b.fets` and `d.relay` after submission. With BMS polling enabled, `b.model` is the last queried hardware name when available. A new identity check is mandatory before switching.
+POST /api/output accepts a commissioned `victron.limit.N`, supported BMS, inverter, heater, alarm or auxiliary operation in `op` and the numeric `challenge` under the same local access checks. Local operator commands include `plant.ack` and `plant.reset`. No general-purpose equipment writer is exposed. It uses a different challenge from MQTT. Check `control.bms_status`, `b.fets` and `d.relay` after submission. With BMS polling enabled, `b.model` is the last queried hardware name when available. A new identity check is mandatory before switching.
 
 The [operation table](MQTT-Control.md) applies to both device control surfaces. Check `control.status` and `v.limit_a` after a current change. The MQTT control announcement adds `limit_cap_a`. HTTP configuration uses `limitCap`, `schedule`, `offMinute`, `onMinute` and `restartSoc`. Times are local minutes from midnight (0–1439), with distinct endpoints. The restart threshold is 1–100 percent. The live diagnostics relay object reports `schedule`, `schedule_state`, `restart_pending`, `off_minute`, `on_minute`, `restart_soc` and, when enabled, `synced`. This flag records a valid sync this boot, including offline holdover. See [schedule behavior](Control.md#daily-inverter-schedule).

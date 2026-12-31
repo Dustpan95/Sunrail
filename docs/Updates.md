@@ -15,7 +15,7 @@ Check the profile and flash size in [the build matrix](../README.md). Use USB fo
 
 1. Open **Settings → Wi-Fi addressing** and select **Static IPv4**. Use the SSID of your LAN. When already online, the form suggests the current mask, gateway and DNS. It leaves the address for you to choose. Setup mode alone cannot discover your home network settings.
 2. Choose an unused address outside the DHCP pool. For example, on a test LAN with router 10.20.6.1, mask 255.255.254.0 and DNS 10.20.6.16, a free address such as 10.20.7.42 could work. Use your actual network values. A local resolver such as Pi-hole can be primary DNS. Leave secondary DNS blank if all DNS requests should go through the primary.
-3. Save and restart. If existing control or TLS settings require the maintenance network for a routing change, open it with BOOT first. Rejoin your normal Wi-Fi and open the new address. Check **Diagnostics** for the active address, gateway and DNS. Verify MQTT and clock synchronization.
+3. Save and restart. From rc6, all supported network and control settings can be saved on the LAN. Rejoin your normal Wi-Fi and open the new address. Check **Diagnostics** for the active address, gateway and DNS. Verify MQTT and clock synchronization.
 4. To switch back, select **Automatic (DHCP)** and save. The restart drops the manual address and uses DHCP again.
 
 Both the browser and device reject malformed addresses, masks outside /8 through /30, network and broadcast addresses, a gateway outside the station subnet, and the setup AP address as the station IP. Validation cannot detect an address in use by another host or an unreachable router. Wi-Fi association alone does not prove LAN connectivity.
@@ -32,6 +32,12 @@ Full WROOM retains the original `sunrail/config` record. Classic WROOM Victron-o
 
 A change of Wi-Fi network or broker endpoint (including port) requires re-entering the corresponding password or explicitly clearing it if one was saved. This avoids sending an old password to a new destination.
 
+## Local administration in rc6
+
+Sign in as **admin** at the normal device IP from its trusted subnet. Use Settings to change the admin password or setup AP key, broker trust and destinations, command permissions, supported outputs and automation. A configuration save or CA replacement restarts Sunrail. Changing the admin password takes effect after reboot. Blank password fields retain saved credentials for unchanged destinations. USB credential recovery is still available if you lose the login.
+
+[Web commands](Control.md#operate-a-commissioned-gateway) keep the existing checks and do not enable MQTT writes. The automatic setup AP remains limited. An authenticated, physically opened recovery AP is an alternative when the LAN is unavailable.
+
 ## Install an update
 
 Build the exact environment in PlatformIO. Select its `Sunrail-<profile>.sru` from `.pio/build/<profile>/` or the corresponding release folder. Every profile has a distinct identifier. Older generic WROOM firmware expects a different identifier and the older wired V3 did not expose OTA. Plan a backed-up USB migration to this version for those devices. Never rename a .bin or edit an OTA header. Release all relay requests and inhibit automation before entering maintenance. The SHA-256 digest detects accidental corruption. It cannot authenticate the publisher.
@@ -44,7 +50,7 @@ The dashboard requests a single-use authorization tied to the client address, fi
 
 ### Maintenance AP on all boards
 
-Use this path to install rc5 on compatible earlier firmware or recover local access. Boards without a compatible OTA receiver still require initial USB installation.
+Use this path to install rc6 on compatible pre-rc5 firmware or recover local access. Boards without a compatible OTA receiver still require initial USB installation.
 
 1. Ensure stable power. After startup, hold the board's **BOOT** button (GPIO9 on the C6, GPIO0 on the other boards) for three seconds and release. Holding BOOT during reset can enter serial download mode. Maintenance disconnects normal Wi-Fi and MQTT. Expect telemetry gaps.
 2. Join the setup AP, log in at **http://192.168.4.1/** and open **Settings → Firmware & updates**. Select the .sru file and choose **Verify and install**. The maintenance window lasts ten minutes. Normal LAN uploads are disabled during maintenance.

@@ -8,10 +8,10 @@ The gateway publishes telemetry without any command subscription by default. Ena
 
 1. Review [power, isolation and the relay interface](Control.md). Confirm a separate recovery path. Verify telemetry first. Set a unique base topic for each gateway.
 2. On a trusted machine generate a dedicated signing key with `python -c "import secrets; print(secrets.token_hex(24))"`. Keep it in a local password manager. Use a different key per gateway. The 48 characters are used as ASCII, without hex decoding.
-3. After startup hold BOOT for three seconds and release. Join the protected maintenance AP and sign in at **http://192.168.4.1**. In Settings configure a broker, the signing key and **Accept signed MQTT commands**. Leave the individual write permissions off for the first test. Save and restart. The AP disconnects MQTT while open.
+3. Sign in to the dashboard at the device IP on your trusted subnet. In Settings configure a broker, the signing key and **Accept signed MQTT commands**. Leave the individual write permissions off for the first test. Save and restart. The signing key is for MQTT requests only.
 4. Allow the gateway to subscribe only to its own `command` topic. Allow it to publish its own telemetry, availability, control and response topics. Only authorized operators should publish commands. Block retained command publishes at the broker if supported.
 5. Set the client environment variables `SUNRAIL_KEY`, `MQTT_USER` and `MQTT_PASSWORD` through your secret manager. Only the signing key is mandatory for the client. Do not put secrets into command payloads, Git, shell history or dashboard exports.
-6. For writes, return to the maintenance AP. Select the corresponding permission for each device. BMS switching authorizes the local UI and, when signed MQTT is enabled, the broker. MQTT inverter control also requires a configured relay mode. Enabling outputs or changing active control destinations requires physical maintenance access. Normal monitoring credentials and UART settings survive an upgrade from 0.3.0.
+6. For writes, open **Settings → Command permissions**. Select the corresponding permission for each device. BMS switching authorizes the local UI and, when signed MQTT is enabled, the broker. MQTT inverter control also requires a configured relay mode. The existing dashboard login can commission outputs and change active destinations on the LAN. Normal monitoring credentials and UART settings survive an upgrade from 0.3.0.
 
 ## Reference client
 
@@ -43,7 +43,7 @@ python tools/sunrail.py --host BROKER --root solar inverter.pulse --confirm
 | inverter.on / inverter.off | Energize or release the maintained relay. OFF cancels scheduled restoration |
 | inverter.pulse | One momentary press with automatic release |
 
-Enable signed auxiliary commands separately on the maintenance AP. The local-only heater trip reset uses `plant.reset`. MQTT cannot reset the trip. HTTP and MQTT operator modes apply in RAM. A reboot restores commissioned Auto logic. An accepted output request can still be blocked by interlocks. See [Integrations](Integrations.md) for TLS and telemetry.
+Enable signed auxiliary commands separately in Settings. The local-only heater trip reset uses `plant.reset`. MQTT cannot reset the trip. HTTP and MQTT operator modes apply in RAM. A reboot restores commissioned Auto logic. An accepted output request can still be blocked by interlocks. See [Integrations](Integrations.md) for TLS and telemetry.
 
 Reads return the latest acquisition snapshot. Check `data.ok` for the charger and BMS. Individual values expire as described in [Telemetry](Telemetry.md). There is no unrestricted register write, protection reset or settings upload over MQTT.
 

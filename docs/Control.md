@@ -1,8 +1,8 @@
 # Charger, BMS and inverter control
 
-Sunrail keeps writes off during ordinary monitoring. Operators can use the physically opened maintenance AP or explicitly enable [signed MQTT requests](MQTT-Control.md). Allowed writes cover the Victron software switch and maximum charge current, JBD charge and discharge FETs, and a separate inverter relay. Protection thresholds, chemistry, calibration and factory-mode programming remain outside this interface.
+Sunrail keeps writes off during ordinary monitoring. Operators can sign in on the same trusted LAN, use the recovery AP or explicitly enable [signed MQTT requests](MQTT-Control.md). Allowed writes cover the Victron software switch and maximum charge current, JBD charge and discharge FETs, and a separate inverter relay. Protection thresholds, chemistry, calibration and factory-mode programming remain outside this interface.
 
-**Bench candidate.** Test with an isolated interface on a supervised spare system. Keep independent protection, a way to check and restore the charger locally, and sufficient battery reserve. Disabling charging can deplete a battery supplying an inverter. The software switch does not isolate PV or battery terminals. Ending the maintenance window does not undo a command.
+**Bench candidate.** Test with an isolated interface on a supervised spare system. Keep independent protection, a way to check and restore the charger locally, and sufficient battery reserve. Disabling charging can deplete a battery supplying an inverter. The software switch does not isolate PV or battery terminals. Closing the dashboard or leaving maintenance does not undo a command.
 
 ## Try it without equipment
 
@@ -31,8 +31,8 @@ See [local automation](Automation.md) for the optional independent heater, two a
 This is a local daily timer. It works without an MQTT broker, a home automation service or an Internet connection after an NTP sync. For a LAN-only installation use a local NTP server. On every boot the inverter starts released. The timer needs a fresh NTP sync or a valid optional RTC.
 
 1. Verify independent, protected gateway power and a documented maintained contact where closing means ON and opening means OFF. The [Newpowa listing](https://www.newpowa.com/powall-2000w-pure-sine-wave-inverter-with-remote-control/) alone does not establish that interface. A remote with a toggle button or data link is unsuitable. Keep the load disconnected during initial testing.
-2. On the maintenance AP, select **Maintained**, set the NTP server and time zone, enable BMS polling and choose **Daily inverter schedule**. Set off and restart times and minimum restart SOC. The defaults are 01:00–04:00 and 25%. Save and restart. Automatic power restoration can start connected equipment unattended.
-3. Once commissioned, explicitly energize the relay via the maintenance page or signed MQTT. When scheduling is enabled, normal maintenance timeout returns to station Wi-Fi without reboot. Saving configuration or rebooting always releases the output and requires manual rearming. In the demo, use the Simulate buttons after energizing.
+2. In Settings on the LAN dashboard, select **Maintained**, set the NTP server and time zone, enable BMS polling and choose **Daily inverter schedule**. Set off and restart times and minimum restart SOC. The defaults are 01:00–04:00 and 25%. Save and restart. Automatic power restoration can start connected equipment unattended.
+3. Once commissioned, explicitly energize the relay via the dashboard or signed MQTT. When scheduling is enabled, normal maintenance timeout returns to station Wi-Fi without reboot. Saving configuration or rebooting always releases the output and requires manual rearming. In the demo, use the Simulate buttons after energizing.
 4. Check **Inverter remote**, `d.relay` on the live API or `relay` in MQTT diagnostics. Without the optional feedback input the gateway only knows the commanded contact state.
 
 The local window includes the off minute and excludes the restart minute. Midnight crossings are allowed. On a repeated hour, the first occurrence wins. A skipped boundary is evaluated at the next observed local minute. A manual ON within an already observed quiet period overrides it until the next shutdown. Manual OFF cancels a pending restart. A cold boot never closes the relay, even during daytime. If a relay is already energized at first sync inside the window, it releases.
@@ -43,7 +43,7 @@ At 0.75 A idle and 12.8 V, three hours saves at most 2.25 Ah or 28.8 Wh per ordi
 
 ## Device settings
 
-- **Maximum charge current** uses [Victron HEX](https://www.victronenergy.com/upload/documents/BlueSolar-HEX-protocol.pdf) register 0xEDF0, unsigned little-endian tenths of an amp. Set a ceiling in Command permissions on the maintenance AP, from 1 to 30 whole amps for a commissioned 100/30. Zero locks editing. Saving the ceiling never writes to the charger or changes its existing limit. Choose a value appropriate to the actual battery, conductors and installation. MQTT additionally needs charger write permission.
+- **Maximum charge current** uses [Victron HEX](https://www.victronenergy.com/upload/documents/BlueSolar-HEX-protocol.pdf) register 0xEDF0, unsigned little-endian tenths of an amp. Set a ceiling in Command permissions on the local dashboard, from 1 to 30 whole amps for a commissioned 100/30. Zero locks editing. Saving the ceiling never writes to the charger or changes its existing limit. Choose a value appropriate to the actual battery, conductors and installation. MQTT additionally needs charger write permission.
 - The operator requests a whole-amp limit up to that ceiling. Sunrail checks identity, firmware, mask, mode, state, charger error, standalone network mode (0x200E equals zero) and fresh four-cell battery charge permission. It reads the existing value, skips unchanged settings and checks a matching SET followed by independent GET. Unconfirmed data is invalidated. Leave at least 60 seconds between actual writes. The charger stores this value in flash. Never run periodic writes or a feedback loop against it.
 - **Battery switches** offers individual FETs plus Charge only (charge ON, discharge OFF), Discharge only (charge OFF, discharge ON) and Both on. These paired requests set both bits in one E1 transaction and require fresh identity, protection checks and status verification. They can disconnect the gateway or energize loads. Use an independent recovery method. No preset writes battery EEPROM or overrides active protection.
 
@@ -55,10 +55,12 @@ Verify the controller identity and firmware under Diagnostics. Switching recogni
 
 ## Operate a commissioned gateway
 
-1. After startup hold BOOT for three seconds and release. Join the protected Sunrail maintenance network. This disconnects station Wi-Fi and MQTT. Ordinary provisioning, automatic fallback and the LAN cannot authorize web commands.
-2. Open **http://192.168.4.1/** and sign in. Use **Settings → Solar charger**. Check the stage, output current and battery before confirming a change. Disabling BMS polling removes its extra status check.
+1. From the same trusted subnet, open the normal gateway IP or its advertised .local name and use the existing admin login. No BOOT press, network switch or second login is required. Local access leaves Wi-Fi, MQTT and commissioned schedules running.
+2. Use **Settings → Solar charger** for the software switch and **Command permissions** to configure the supported controls. On C6, select **RX & TX** and restart before attempting a charger command. Check the stage, output current and battery before confirming a change. Disabling BMS polling removes its extra status check.
 3. Wait for **Verified** and compare the result with VictronConnect. If a result is unknown, inspect the actual switch before issuing another command. An enabled charger may remain idle without sunlight or if another condition inhibits charging.
-4. Restore the intended operating state before leaving. The maintenance window closes after ten minutes. Sunrail does not replay commands at startup or after reconnection.
+4. Verify the final equipment state. Sunrail does not replay writes after a disconnect or reboot. An interrupted command may have reached the equipment. Check readback before trying again.
+
+If you lose LAN access, [open the recovery AP](Updates.md#maintenance-ap-on-all-boards) for ten minutes. An automatic setup AP does not authorize equipment commands, control-enabling edits, CA installation or OTA. The dashboard obtains a one-use challenge automatically. [API clients](Telemetry.md#local-api) use that same challenge. Signed MQTT is independent. Only MQTT clients need a signing key.
 
 ## Victron transaction checks
 
