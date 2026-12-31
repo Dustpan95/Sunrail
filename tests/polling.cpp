@@ -87,7 +87,7 @@ int main(){
   assert(b.samples[temp].flag==-2 && a.reads[0xEDEC]>1);
   assert(b.samples[indexOf(0x0207)].value==1 && a.reads[0x0207]>500);
   cout<<"A056 app 1.74, 684 simulated seconds: "<<b.ve.frames<<" GET replies, "<<a.reads[0x0207]
-      <<" current off-reason reads, zero 0205/EDCA/EDFC requests or errors.\n";
+      <<" current off-reason reads, zero 0205/EDCA/EDFC requests or errors."<<endl;
   a.tempAvailable=true;a.reject=0xEDFB;
   a.run(1200);
   int j=indexOf(a.reject);
@@ -101,7 +101,13 @@ int main(){
   a.reject=0; a.run(850);assert(!b.registerFlag(j));
   clockMs+=9000; victronPort().rx.clear(); b.tick(false);
   assert(!b.product && !b.firmware && !b.haveCaps && !b.unsupported);
+  // The outage tick can launch another GET on the disconnected port.
+  // Let that real timeout expire before attaching the replacement charger.
+  const uint32_t timeouts=b.ve.timeouts;
+  const bool outstanding=b.waiting!=0;
+  clockMs+=301;
   a.pid=0xA058;a.fw=0x4141;a.reads.clear();a.run(1200);
+  assert(b.ve.timeouts==timeouts+unsigned(outstanding));
   assert(a.reads[0x0205] && a.reads[0xEDFC] && !a.reads[0x0207] && !a.reads[0xEDCA]);
   cout<<"Legacy handover, capability gates, no-value recovery, rejection visibility and rescan passed.\n";
 }

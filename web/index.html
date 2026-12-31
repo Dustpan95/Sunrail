@@ -2755,7 +2755,7 @@
               schedule_state:demoPending?"quiet":demoBlocked?"restart_blocked":demoRelay?"armed":"manual_off"},
             name: mock.name,
             node: "sunrail-demo",
-            version: "0.8.0-rc1",
+            version: "0.8.0-rc6",
             slot: "app0",
             slot_bytes: 1310720,
             image_bytes: 894976,
@@ -2921,7 +2921,7 @@
           "<b>" +
           esc(d.node || "Sunrail") +
           "</b><br>"+esc(d.profile || (d.wired?"heltec-v3":d.heltec?"Heltec V3 · Monitor":"Sunrail"))+
-          " · "+esc(d.version || "0.8.0-rc1")+"<br>" +
+          " · "+esc(d.version || "Unknown")+"<br>" +
           dot(!offline && v.ok) +
           (demo
             ? "Simulation"
