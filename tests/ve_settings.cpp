@@ -39,7 +39,7 @@ struct Solar {
     auto &p=victronPort();p.sent.clear();
     if(cfg.bms)bus.lastBasic=clockMs;
     bus.tick(cfg.bms,webWriteActive());
-    if(!bus.editor.busy())return;
+    // A regular telemetry GET may already be on the wire as the editor finishes.
     if(p.sent.empty())return;
     wire::Hex h;int result=0;
     for(auto ch:p.sent)result=h.feed(ch);
@@ -105,6 +105,8 @@ struct Solar {
       assert(http.request(HTTP_POST,"rescan")==409);
       assert(!canUpload());
       finish();
+      if(!bus.editor.success)cerr<<"Stopped: "<<bus.editor.status<<" field "<<bus.editor.target
+        <<" register "<<bus.editor.requestId<<" after "<<writes.size()<<" SETs\n";
       assert(http.request(HTTP_POST,"victron",payload)==409);
     }
     return code;
