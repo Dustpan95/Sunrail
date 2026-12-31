@@ -29,6 +29,15 @@
 #include <WebServer.h>
 #include <WiFi.h>
 #include <atomic>
+#ifdef SUNRAIL_BLE
+#include "BleSensors.h"
+#endif
+#ifdef SUNRAIL_ZB
+#include "ZigbeeMeter.h"
+#endif
+#ifdef SUNRAIL_MATTER
+#include "MatterMonitor.h"
+#endif
 
 #if defined(SUNRAIL_HELTEC) && !defined(SUNRAIL_WIRED)
 #include "heltec/Bluetooth.h"
@@ -323,14 +332,33 @@ void publishTick() {
   if (!connected.load())
     return;
   const unsigned session = sessions.load();
-  telemetry.tick(bus, session, cfg.period, cfg.bms, diag,
-                 [session](const char *suffix, JsonDocument &d) {
+  auto emit = [session](const char *suffix, JsonDocument &d) {
                    static Message m;
                    if (m.prepare(suffix, d, session) && xQueueSend(queueOut, &m, 0))
                      return true;
                    drops++;
                    return false;
-                 });
+                 };
+  telemetry.tick(bus,session,cfg.period,cfg.bms,diag,emit);
+#ifdef SUNRAIL_BLE
+  static uint64_t due=0;
+  static unsigned seen=0;
+  static bool second=false;
+  if(seen!=session){due=uptimeMs()+400;second=false;seen=session;}
+  if((cfg.jbdBle||cfg.vicBle) && uptimeMs()>=due){
+    DynamicJsonDocument d(2304);
+    if(cfg.jbdBle&&!second){
+      blemon::jbd(d.to<JsonObject>());
+      emit("jbd_ble/live",d);
+      second=cfg.vicBle;
+    }else{
+      blemon::mppt.report(d.to<JsonObject>(),uptimeMs());
+      emit("victron_ble/live",d);
+      second=false;
+    }
+    due=uptimeMs()+(second?150:cfg.period*1000-(cfg.jbdBle&&cfg.vicBle?150:0));
+  }
+#endif
 #if defined(SUNRAIL_HELTEC) && !defined(SUNRAIL_WIRED)
   if(cfg.inputs){
     static unsigned reported=0;
@@ -549,6 +577,42 @@ void scan() {
   respond(d);
 }
 void setupWeb() {
+#if defined(SUNRAIL_BLE) || defined(SUNRAIL_ZB) || defined(SUNRAIL_MATTER)
+  http.on("/api/radio",HTTP_POST,[]{
+    if(!auth(true))return;
+    if(!commandClient()||bus.writing()||webBusy()){
+      http.send(409,"text/plain","Wait for the gateway to be ready.");return;
+    }
+    StaticJsonDocument<160> d;
+    if(http.arg("plain").length()>96||deserializeJson(d,http.arg("plain"))||d.size()!=1||!d["action"].is<const char*>()){
+      http.send(400,"text/plain","Specify one radio action.");return;
+    }
+#ifdef SUNRAIL_BLE
+    if(!cfg.radioMode && d["action"]=="scan"){
+      blemon::discover(cfg);
+      http.send(202,"text/plain","Scanning for ten seconds.");return;
+    }
+#endif
+#ifdef SUNRAIL_ZB
+    if(cfg.radioMode==integrations::ZigbeeEd){
+      if(d["action"]=="join" && zbmeter::join()){
+        http.send(202,"text/plain","Searching for an open Zigbee network.");return;
+      }
+      if(d["action"]=="forget" && (zbmeter::state==zbmeter::Joined||zbmeter::state==zbmeter::Rejoining)){
+        if(!zbmeter::remembered(true,false)){http.send(500,"text/plain","Storage error.");return;}
+        http.send(200,"text/plain","Restarting. Next join will replace Zigbee network credentials.");
+        rebootAt=millis();return;
+      }
+    }
+#endif
+#ifdef SUNRAIL_MATTER
+    if(cfg.radioMode>=integrations::MatterWifi && d["action"]=="code" && mattermon::pairable()){
+      http.send(200,"text/plain",mattermon::pairingCode());return;
+    }
+#endif
+    http.send(409,"text/plain","Action unavailable for this radio or current state.");
+  });
+#endif
   const char *fields[] = {"X-Sunrail", "Content-Type", "Origin", "X-Sunrail-OTA"};
   http.collectHeaders(fields, sizeof(fields)/sizeof(fields[0]));
   http.on("/api/ota/prepare", HTTP_POST, prepareUpload);
@@ -710,6 +774,16 @@ void setupWeb() {
     if (!auth())
       return;
     DynamicJsonDocument d(14336);
+#ifdef SUNRAIL_BLE
+    if(cfg.jbdBle || cfg.vicBle || blemon::started)
+      blemon::report(d.createNestedObject("wireless"));
+#endif
+#ifdef SUNRAIL_ZB
+    if(cfg.radioMode==integrations::ZigbeeEd)zbmeter::report(d.createNestedObject("wireless"));
+#endif
+#ifdef SUNRAIL_MATTER
+    if(cfg.radioMode>=integrations::MatterWifi)mattermon::report(d.createNestedObject("wireless"));
+#endif
     relay.reportPlant(d.createNestedObject("plant"),cfg,bus);
     bus.totals(d.createNestedObject("energy"));
     bus.live(d.createNestedObject("v"));
@@ -876,6 +950,9 @@ void restartGateway() {
 void startStation() {
   // Configuration failure must not silently fall back to a DHCP lease.
   stationReady = *cfg.ssid && cfg.lan.apply<IPAddress>(WiFi);
+#ifdef SUNRAIL_MATTER
+  if(cfg.radioMode==integrations::MatterWifi)WiFi.STA.enableIPv6();
+#endif
   if (stationReady) WiFi.begin(cfg.ssid, cfg.wifiKey);
   else if (*cfg.ssid) localConsole().println("Failed to apply IPv4 settings. Opening setup AP.");
 }
@@ -909,7 +986,13 @@ void network() {
     ap = false;
   }
   if (action.joined) {
-    sntp_set_time_sync_notification_cb([](struct timeval *) { synced=true;rtcUpdate=true; });
+
+#if ESP_IDF_VERSION_MAJOR >= 6
+    esp_sntp_set_time_sync_notification_cb(
+#else
+    sntp_set_time_sync_notification_cb(
+#endif
+    [](struct timeval *) { synced=true;rtcUpdate=true; });
     configTzTime(zones[cfg.timeZone], cfg.ntp);
     localConsole().printf("Dashboard http://%s or http://%s.local\n",
                   WiFi.localIP().toString().c_str(), node.c_str());
@@ -1083,6 +1166,28 @@ void loop() {
 #ifndef SUNRAIL_VICTRON
   registers.run(WiFi.isConnected() && !ap && !maintenance && !ota.pending &&
                 !ota.receiving && !ota.ready && !rebootAt,cfg,bus,relay);
+#endif
+  // Start optional stacks only after rollback confirmation and a usable LAN.
+  if(!webBusy() && stationOnline() && !bus.writing()){
+#ifdef SUNRAIL_BLE
+    if(cfg.jbdBle||cfg.vicBle)blemon::start(cfg);
+#endif
+#ifdef SUNRAIL_ZB
+    static bool checked=false;
+    if(!checked && cfg.radioMode==integrations::ZigbeeEd){
+      checked=true;
+      if(zbmeter::remembered())zbmeter::join();
+    }
+#endif
+#ifdef SUNRAIL_MATTER
+    if(cfg.radioMode>=integrations::MatterWifi)mattermon::tick(cfg,bus);
+#endif
+  }
+#ifdef SUNRAIL_ZB
+  if(cfg.radioMode==integrations::ZigbeeEd)zbmeter::tick(bus);
+#endif
+#ifdef SUNRAIL_BLE
+  blemon::receive();
 #endif
   commandTick();
   publishTick();
